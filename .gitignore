@@ -1,0 +1,5 @@
+### 실제 비밀값 (커밋 금지) ###
+.env
+*.env
+!*.env.example
+Key_Value.txt

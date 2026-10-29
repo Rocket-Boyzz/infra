@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# 환경변수 목록(.env.example)에 적힌 키를 현재 셸 환경에서 읽어 .env 파일을 만든다.
+# GitHub Actions에서는 Environment Secrets를 env로 넘긴 뒤 실행한다.
+#
+# 사용: scripts/write-env.sh <목록 파일> <출력 파일>
+#   예: scripts/write-env.sh env/dev.env.example .env
+#
+# - 값은 화면·로그에 출력하지 않는다. 키 이름만 출력한다.
+# - REQUIRED_KEYS에 있는 키가 비어 있으면 파일을 만들지 않고 실패한다.
+# - 나머지 키는 비어 있으면 경고만 하고 .env에 넣지 않는다(아직 미정인 키).
+set -euo pipefail
+
+if [[ $# -ne 2 ]]; then
+  echo "사용: $0 <목록 파일> <출력 파일>" >&2
+  exit 2
+fi
+
+example_file="$1"
+output_file="$2"
+
+# 없으면 서버가 기동하지 않는 키
+REQUIRED_KEYS=(DB_URL DB_USERNAME DB_PASSWORD)
+
+if [[ ! -f "$example_file" ]]; then
+  echo "목록 파일이 없습니다: $example_file" >&2
+  exit 2
+fi
+
+# 주석·빈 줄을 빼고 KEY= 형식의 키 이름만 모은다.
+mapfile -t keys < <(grep -E '^[A-Za-z_][A-Za-z0-9_]*=' "$example_file" | cut -d= -f1)
+
+is_required() {
+  local key="$1" required
+  for required in "${REQUIRED_KEYS[@]}"; do
+    [[ "$key" == "$required" ]] && return 0
+  done
+  return 1
+}
+
+missing_required=()
+tmp_file="$(mktemp)"
+trap 'rm -f "$tmp_file"' EXIT
+chmod 600 "$tmp_file"
+
+for key in "${keys[@]}"; do
+  value="${!key-}"
+  if [[ -z "$value" ]]; then
+    if is_required "$key"; then
+      missing_required+=("$key")
+    else
+      echo "경고: $key 값이 없어 건너뜁니다." >&2
+    fi
+    continue
+  fi
+  if [[ "$value" == *$'\n'* ]]; then
+    echo "오류: $key 값에 줄바꿈이 있습니다. .env 한 줄에 담을 수 없습니다." >&2
+    exit 1
+  fi
+  printf '%s=%s\n' "$key" "$value" >> "$tmp_file"
+done
+
+if [[ ${#missing_required[@]} -gt 0 ]]; then
+  echo "오류: 필수 키가 비어 있습니다: ${missing_required[*]}" >&2
+  exit 1
+fi
+
+mv "$tmp_file" "$output_file"
+trap - EXIT
+chmod 600 "$output_file"
+echo "$output_file 생성 완료 (키 ${#keys[@]}개 중 $(wc -l < "$output_file")개 기록)"
