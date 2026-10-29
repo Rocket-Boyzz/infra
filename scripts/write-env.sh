@@ -3,7 +3,7 @@
 # GitHub Actions에서는 Environment Secrets를 env로 넘긴 뒤 실행한다.
 #
 # 사용: scripts/write-env.sh <목록 파일> <출력 파일>
-#   예: scripts/write-env.sh env/dev.backend.env.example .env
+#   예: scripts/write-env.sh env/dev.env.example .env
 #
 # - 값은 화면·로그에 출력하지 않는다. 키 이름만 출력한다.
 # - REQUIRED_KEYS에 있는 키가 비어 있으면 파일을 만들지 않고 실패한다.
