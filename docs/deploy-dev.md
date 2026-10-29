@@ -20,7 +20,7 @@
 | 이미지 | backend·ai Dockerfile(앱 레포를 빌드 컨텍스트로 씀) | `docker/` |
 | 서버 실행 | 서버별 compose, 서버에서 실행하는 배포 스크립트 | `deploy/dev/` |
 | 환경변수 목록 | 서버별 키 목록(값 없음). AI 서버에는 DB 키를 넘기지 않음 | `env/dev.backend.env.example`, `env/dev.ai.env.example` |
-| 워크플로 | 빌드 → ECR → AI 배포 → backend 배포 → 프론트 배포 → Smoke Test | `.github/workflows/deploy-dev.yml` |
+| 워크플로 | 배포할 서비스 결정 → 빌드 → ECR → AI 배포 → backend 배포 → 프론트 배포 → Smoke Test | `.github/workflows/deploy-dev.yml`, `scripts/plan-deploy.sh` |
 
 ## 처음 한 번 설정
 
@@ -64,13 +64,65 @@ terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocke
 마지막으로 저장소 변수(Repository variables) `DEV_DEPLOY_ENABLED`를 `true`로 둔다. 이 값이 없으면 워크플로는 실행되지만 작업을 모두 건너뛴다.
 
 ## 배포하기
-- **수동:** Actions > **Deploy dev** > Run workflow. backend·ai·frontend의 ref를 고를 수 있다(기본 `develop`).
-- **infra develop push:** `docker/`, `deploy/dev/`, `env/dev.*.env.example`, 배포 스크립트, 워크플로가 바뀌면 자동 실행.
-- **앱 레포에서:** `repository_dispatch` 이벤트 `deploy-dev`를 보내면 실행된다. 앱 레포 쪽 연결(develop push 때 dispatch 보내기)은 각 레포 작업이다.
+바뀐 서비스만 새로 빌드·배포하고, 나머지 서비스는 떠 있는 그대로 둔다. Smoke Test는 매번 전체 경로를 확인한다.
+
+| 실행 이벤트 | 배포하는 서비스 |
+|---|---|
+| **앱 레포 develop push** (아래 워크플로를 각 앱 레포에 넣은 뒤) | push된 레포의 서비스. ref는 push된 커밋 |
+| **수동:** Actions > **Deploy dev** > Run workflow | 고른 서비스(`all`·`backend`·`ai`·`frontend`). ref는 입력값(기본 `develop`) |
+| **infra develop push:** `docker/`, `deploy/dev/`, `env/dev.*.env.example`, 배포 스크립트, 워크플로가 바뀔 때 | 전부(`develop`) |
+
+- 처음 배포는 수동 실행 `all`로 한다. 서비스 하나만 배포해도 Smoke Test가 나머지 서비스까지 확인하기 때문이다.
+- 같은 서비스의 배포는 들어온 순서대로 하나씩 한다. 배포 중에 같은 레포에 push가 여러 번 들어오면 마지막 커밋만 배포한다. 다른 서비스의 배포는 서로 막지 않는다.
+- 배포 중에는 그 서버의 컨테이너를 바꾸는 동안(backend는 최대 1~2분) 요청이 실패할 수 있다.
+- 배포에 실패하면 이전 컨테이너가 이미 내려가 있을 수 있다. 수동 실행에서 서비스와 이전 커밋을 지정해 다시 배포한다.
+
+직접 dispatch를 보내려면(ref가 있는 서비스만 배포한다):
 
 ```bash
-gh api repos/Rocket-Boyzz/infra/dispatches -f event_type=deploy-dev -F client_payload[backend_ref]=develop
+gh api repos/Rocket-Boyzz/infra/dispatches -f event_type=deploy-dev -f "client_payload[backend_ref]=develop"
 ```
+
+### 앱 레포 develop push 때 자동 배포 연결
+각 앱 레포(backend·ai·frontend)에 아래 파일을 넣는다. 앱 레포 작업이라 각 레포 담당자가 넣는다.
+
+1. infra 저장소에 dispatch를 보낼 토큰을 만든다.
+   - fine-grained 토큰, Repository access는 `Rocket-Boyzz/infra`만, 권한은 **Contents: Read and write**(dispatch에 필요한 권한).
+   - 이 권한으로는 infra에 push도 할 수 있으므로 다른 곳에 쓰지 않는다. 토큰에는 만료일이 있고 만든 사람 계정에 묶이므로, 장기적으로는 GitHub App 토큰으로 바꾼다.
+2. 각 앱 레포 **Settings > Secrets and variables > Actions** 에 `INFRA_DISPATCH_TOKEN`으로 넣는다.
+3. 각 앱 레포에 `.github/workflows/request-dev-deploy.yml`을 추가한다. 아래는 backend용이고, ai·frontend는 `backend_ref`만 `ai_ref`·`frontend_ref`로 바꾼다.
+
+```yaml
+name: Request dev deploy
+
+# develop에 push되면 infra 저장소의 Deploy dev 워크플로에 이 레포의 배포를 요청한다.
+# 실제 빌드·배포·확인은 infra에서 한다: https://github.com/Rocket-Boyzz/infra/actions/workflows/deploy-dev.yml
+on:
+  push:
+    branches: [develop]
+    paths-ignore:
+      - docs/**
+      - '**/*.md'
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: github.repository_owner == 'Rocket-Boyzz'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Request dev deploy
+        env:
+          GH_TOKEN: ${{ secrets.INFRA_DISPATCH_TOKEN }}
+          SHA: ${{ github.sha }}
+        run: |
+          gh api repos/Rocket-Boyzz/infra/dispatches \
+            -f event_type=deploy-dev \
+            -f "client_payload[backend_ref]=$SHA"
+```
+
+배포 결과는 앱 레포가 아니라 infra 저장소의 Actions > **Deploy dev** 에서 본다.
 
 ## 배포 결과 확인 (요청 왕복)
 워크플로가 자동으로 확인한다.
@@ -79,12 +131,14 @@ gh api repos/Rocket-Boyzz/infra/dispatches -f event_type=deploy-dev -F client_pa
 |---|---|
 | AI 컨테이너 헬스체크 통과 | `deploy-ai` 작업 로그 (`docker compose up --wait`) |
 | backend 컨테이너 헬스체크 통과 | `deploy-backend` 작업 로그 |
-| backend 컨테이너 → AI 서버(`ai.naeil-dev.internal:8000/health`) | `deploy-backend` 작업 로그 (`deploy/dev/deploy.sh`) |
+| backend 컨테이너 → AI 서버(`ai.naeil-dev.internal:8000/health`) | `deploy-backend` 작업 로그 (`deploy/dev/deploy.sh`). backend를 배포할 때만 확인한다 |
 | 브라우저 경로: CloudFront → 프론트 `/`, SPA 경로, backend `/actuator/health` | `smoke-test` 작업 (`scripts/smoke-dev.sh`) |
 
 서버에 직접 들어가야 하면 SSM Session Manager를 쓴다(`aws ssm start-session --target <BACKEND_INSTANCE_ID 또는 AI_INSTANCE_ID>`). 서비스 파일은 `/opt/naeil-dev/<서버>`에 있다.
 
 ## 아직 하지 않은 것
+- **앱 레포 자동 배포 연결:** 위 `request-dev-deploy.yml`과 `INFRA_DISPATCH_TOKEN`을 각 앱 레포에 아직 넣지 않았다. 그 전까지는 수동 실행으로 배포한다.
+- **AI만 배포할 때 backend → AI 확인:** backend 배포 때만 확인한다. AI만 배포하면 AI 컨테이너 헬스체크만 본다.
 - **도메인(Route 53)·HTTPS 인증서:** 도메인이 없어 CloudFront 기본 도메인을 쓴다. CloudFront → backend EC2 구간은 HTTP다(보안 그룹이 CloudFront 외 접근을 막음).
 - **AI 서버 프라이빗 서브넷:** NAT Gateway나 VPC 엔드포인트가 없어 AI EC2도 퍼블릭 서브넷에 두고(이미지 pull용 외부 연결), 들어오는 요청은 보안 그룹으로 backend 서버만 허용한다.
 - **backend가 AI를 부르는 API와 주소 설정:** backend 코드에 아직 AI 호출이 없다. backend가 AI 서버 주소를 읽는 환경변수 이름이 정해지면 `env/dev.backend.env.example`과 `backend.compose.yaml`에 `http://ai.naeil-dev.internal:8000`으로 넣는다. 그 전까지는 backend 컨테이너 네트워크에서 AI를 직접 불러 연결을 확인한다.

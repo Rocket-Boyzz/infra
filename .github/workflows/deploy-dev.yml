@@ -3,14 +3,20 @@ name: Deploy dev
 # dev 환경(AWS)에 backend·ai·frontend를 배포하고 요청 왕복을 확인한다. (ROC-140)
 #   이미지 빌드 → ECR push → AI EC2 배포 → backend EC2 배포(backend → AI 확인) → 프론트 S3 배포 → CloudFront로 Smoke Test
 #   backend와 AI 서버는 서로 다른 EC2에서 실행한다.
-# 실행 이벤트
-#   - 수동 실행: Actions > Deploy dev > Run workflow (앱 레포 ref 지정)
-#   - 앱 레포 dispatch: event_type "deploy-dev", client_payload에 backend_ref·ai_ref·frontend_ref(선택)
-#   - infra develop push: 배포 구성 파일이 바뀌었을 때
+# 실행 이벤트 (배포할 서비스는 scripts/plan-deploy.sh가 정한다)
+#   - 수동 실행: Actions > Deploy dev > Run workflow (서비스와 앱 레포 ref 지정)
+#   - 앱 레포 dispatch: event_type "deploy-dev". client_payload에 ref가 있는 서비스(backend_ref·ai_ref·frontend_ref)만 배포한다.
+#     앱 레포 develop push 때 보내는 워크플로: docs/deploy-dev.md
+#   - infra develop push: 배포 구성 파일이 바뀌었을 때 전부 배포
 # 저장소 변수 DEV_DEPLOY_ENABLED가 'true'일 때만 실행한다(AWS 구성 전에는 건너뜀). 설정 방법: docs/deploy-dev.md
 on:
   workflow_dispatch:
     inputs:
+      services:
+        description: 배포할 서비스
+        type: choice
+        options: [all, backend, ai, frontend]
+        default: all
       backend_ref:
         description: backend 브랜치·태그·커밋
         default: develop
@@ -32,6 +38,7 @@ on:
       - deploy/dev/**
       - env/dev.*.env.example
       - scripts/write-env.sh
+      - scripts/plan-deploy.sh
       - scripts/remote-deploy.sh
       - scripts/smoke-dev.sh
       - .github/workflows/deploy-dev.yml
@@ -40,28 +47,51 @@ permissions:
   contents: read
   id-token: write
 
-# 배포는 한 번에 하나만 하고, 진행 중인 배포는 취소하지 않는다.
+# 같은 서비스의 배포는 들어온 순서대로 하나씩 하고, 진행 중인 배포는 취소하지 않는다.
+# 기다리는 실행이 있을 때 같은 서비스의 새 실행이 오면 기다리던 실행은 취소된다(최신 커밋만 배포).
+# 서비스마다 그룹을 나눠서, 다른 서비스의 push 때문에 배포가 빠지지 않게 한다.
 concurrency:
-  group: deploy-dev
+  group: deploy-dev-${{ github.event_name == 'workflow_dispatch' && inputs.services || github.event.client_payload.backend_ref && 'backend' || github.event.client_payload.ai_ref && 'ai' || github.event.client_payload.frontend_ref && 'frontend' || 'all' }}
   cancel-in-progress: false
 
 env:
   IMAGE_TAG: ${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
+  plan:
+    name: Plan
+    if: vars.DEV_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      images: ${{ steps.plan.outputs.images }}
+      backend: ${{ steps.plan.outputs.backend }}
+      ai: ${{ steps.plan.outputs.ai }}
+      frontend: ${{ steps.plan.outputs.frontend }}
+      frontend_ref: ${{ steps.plan.outputs.frontend_ref }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Choose services
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          SERVICES: ${{ inputs.services }}
+          BACKEND_REF: ${{ inputs.backend_ref || github.event.client_payload.backend_ref }}
+          AI_REF: ${{ inputs.ai_ref || github.event.client_payload.ai_ref }}
+          FRONTEND_REF: ${{ inputs.frontend_ref || github.event.client_payload.frontend_ref }}
+        run: scripts/plan-deploy.sh >> "$GITHUB_OUTPUT"
+
   build-image:
     name: Build ${{ matrix.service }} image
-    if: vars.DEV_DEPLOY_ENABLED == 'true'
+    needs: plan
+    if: needs.plan.outputs.images != '[]'
     runs-on: ubuntu-latest
     environment: dev
     timeout-minutes: 20
     strategy:
       matrix:
-        include:
-          - service: backend
-            ref: ${{ inputs.backend_ref || github.event.client_payload.backend_ref || 'develop' }}
-          - service: ai
-            ref: ${{ inputs.ai_ref || github.event.client_payload.ai_ref || 'develop' }}
+        include: ${{ fromJSON(needs.plan.outputs.images) }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -95,12 +125,17 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
 
   # AI 서버를 먼저 띄운다. backend 배포 때 backend → AI 연결을 확인하기 때문이다.
+  # 서버 하나에는 한 번에 한 배포만 한다(서비스 지정 실행과 전체 실행이 겹칠 때).
   deploy-ai:
     name: Deploy ai to AI EC2
-    needs: build-image
+    needs: [plan, build-image]
+    if: ${{ !cancelled() && needs.plan.outputs.ai == 'true' && needs.build-image.result == 'success' }}
     runs-on: ubuntu-latest
     environment: dev
     timeout-minutes: 15
+    concurrency:
+      group: deploy-dev-server-ai
+      cancel-in-progress: false
     env:
       DEPLOY_PREFIX: s3://${{ vars.DEPLOY_BUCKET }}/dev/ai
     steps:
@@ -133,12 +168,17 @@ jobs:
           AWS_REGION: ${{ vars.AWS_REGION }}
         run: scripts/remote-deploy.sh "$INSTANCE_ID" "$DEPLOY_PREFIX" "$AWS_REGION" ai
 
+  # AI를 배포하지 않는 실행이면(deploy-ai 건너뜀) 이미 떠 있는 AI 서버로 연결을 확인한다.
   deploy-backend:
     name: Deploy backend to backend EC2
-    needs: deploy-ai
+    needs: [plan, build-image, deploy-ai]
+    if: ${{ !cancelled() && needs.plan.outputs.backend == 'true' && needs.build-image.result == 'success' && needs.deploy-ai.result != 'failure' }}
     runs-on: ubuntu-latest
     environment: dev
     timeout-minutes: 15
+    concurrency:
+      group: deploy-dev-server-backend
+      cancel-in-progress: false
     env:
       DEPLOY_PREFIX: s3://${{ vars.DEPLOY_BUCKET }}/dev/backend
     steps:
@@ -177,16 +217,20 @@ jobs:
 
   deploy-frontend:
     name: Deploy frontend to S3
-    if: vars.DEV_DEPLOY_ENABLED == 'true'
+    needs: plan
+    if: needs.plan.outputs.frontend == 'true'
     runs-on: ubuntu-latest
     environment: dev
     timeout-minutes: 15
+    concurrency:
+      group: deploy-dev-server-frontend
+      cancel-in-progress: false
     steps:
       - name: Checkout frontend
         uses: actions/checkout@v7
         with:
           repository: Rocket-Boyzz/frontend
-          ref: ${{ inputs.frontend_ref || github.event.client_payload.frontend_ref || 'develop' }}
+          ref: ${{ needs.plan.outputs.frontend_ref }}
           token: ${{ secrets.APP_REPOS_TOKEN }}
 
       - uses: actions/setup-node@v4
@@ -221,9 +265,11 @@ jobs:
           DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
         run: aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths "/*" --query Invalidation.Id --output text
 
+  # 배포하지 않은 서비스도 이미 떠 있는 것으로 함께 확인한다. 앞 작업이 하나라도 실패하면 건너뛴다.
   smoke-test:
     name: Smoke test
-    needs: [deploy-backend, deploy-frontend]
+    needs: [plan, build-image, deploy-ai, deploy-backend, deploy-frontend]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-latest
     environment: dev
     timeout-minutes: 5
