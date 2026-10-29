@@ -27,7 +27,18 @@ scripts/write-env.sh env/dev.env.example .env
 - 나머지 키는 비어 있으면 경고만 하고 건너뛴다(아직 사용처가 정해지지 않은 키).
 - 값은 출력하지 않고 키 이름만 출력한다. 만들어진 `.env`는 권한 600이다.
 
+## dev 환경 배포
+
+CloudFront·S3(프론트) → EC2 Docker(backend·ai) → RDS PostgreSQL 구성을 Terraform으로 만들고, `Deploy dev` 워크플로로 배포한다. Redis는 쓰지 않는다. 설정·배포·확인 방법은 [docs/deploy-dev.md](docs/deploy-dev.md)에 있다.
+
+| 폴더 | 내용 |
+|---|---|
+| `terraform/dev/` | AWS dev 환경 |
+| `docker/` | backend·ai 이미지 |
+| `deploy/dev/` | 서버의 compose와 배포 스크립트 |
+| `.github/workflows/deploy-dev.yml` | 배포 워크플로 |
+
 ## 아직 정하지 않은 것
-- 배포 구성·환경 구분·CI/CD (ADR-022 미정). `docker-compose`와 배포 워크플로는 ROC-140에서 다룬다.
+- 배포 구성 확정·환경 구분 (ADR-022 미정). 지금 구성은 아키텍처 다이어그램 §5를 따른 dev 환경이다.
 - 네이버 API 호출 주체(백엔드 / AI 서버)와 키를 넘길 서비스 (ADR-001)
 - 사용할 LLM 모델 (ADR-003)
