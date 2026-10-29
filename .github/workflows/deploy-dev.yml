@@ -1,7 +1,8 @@
 name: Deploy dev
 
 # dev 환경(AWS)에 backend·ai·frontend를 배포하고 요청 왕복을 확인한다. (ROC-140)
-#   이미지 빌드 → ECR push → EC2에서 compose 재시작(backend → AI 확인) → 프론트 S3 배포 → CloudFront로 Smoke Test
+#   이미지 빌드 → ECR push → AI EC2 배포 → backend EC2 배포(backend → AI 확인) → 프론트 S3 배포 → CloudFront로 Smoke Test
+#   backend와 AI 서버는 서로 다른 EC2에서 실행한다.
 # 실행 이벤트
 #   - 수동 실행: Actions > Deploy dev > Run workflow (앱 레포 ref 지정)
 #   - 앱 레포 dispatch: event_type "deploy-dev", client_payload에 backend_ref·ai_ref·frontend_ref(선택)
@@ -29,8 +30,9 @@ on:
     paths:
       - docker/**
       - deploy/dev/**
-      - env/dev.env.example
+      - env/dev.*.env.example
       - scripts/write-env.sh
+      - scripts/remote-deploy.sh
       - scripts/smoke-dev.sh
       - .github/workflows/deploy-dev.yml
 
@@ -92,16 +94,15 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
 
-  deploy-server:
-    name: Deploy backend·ai to EC2
+  # AI 서버를 먼저 띄운다. backend 배포 때 backend → AI 연결을 확인하기 때문이다.
+  deploy-ai:
+    name: Deploy ai to AI EC2
     needs: build-image
     runs-on: ubuntu-latest
     environment: dev
     timeout-minutes: 15
     env:
-      AWS_REGION: ${{ vars.AWS_REGION }}
-      DEPLOY_PREFIX: s3://${{ vars.DEPLOY_BUCKET }}/dev
-      INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+      DEPLOY_PREFIX: s3://${{ vars.DEPLOY_BUCKET }}/dev/ai
     steps:
       - uses: actions/checkout@v7
 
@@ -110,60 +111,69 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
-      # 키 목록(env/dev.env.example)에 있는 Secrets로 서버용 .env를 만든다(ROC-139).
+      # AI 서버 키 목록에 있는 Secrets로만 .env를 만든다(ROC-139). DB 키는 넘기지 않는다.
+      - name: Write .env
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          AI_IMAGE: ${{ vars.ECR_REGISTRY }}/${{ vars.ECR_REPOSITORY_PREFIX }}/ai:${{ env.IMAGE_TAG }}
+        run: |
+          scripts/write-env.sh env/dev.ai.env.example "$RUNNER_TEMP/ai.env"
+          printf 'AI_IMAGE=%s\n' "$AI_IMAGE" >> "$RUNNER_TEMP/ai.env"
+
+      - name: Upload deploy files
+        run: |
+          aws s3 cp --quiet deploy/dev/ai.compose.yaml "$DEPLOY_PREFIX/compose.yaml"
+          aws s3 cp --quiet deploy/dev/deploy.sh "$DEPLOY_PREFIX/deploy.sh"
+          aws s3 cp --quiet "$RUNNER_TEMP/ai.env" "$DEPLOY_PREFIX/.env"
+          rm -f "$RUNNER_TEMP/ai.env"
+
+      - name: Run deploy on AI EC2
+        env:
+          INSTANCE_ID: ${{ vars.AI_INSTANCE_ID }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: scripts/remote-deploy.sh "$INSTANCE_ID" "$DEPLOY_PREFIX" "$AWS_REGION" ai
+
+  deploy-backend:
+    name: Deploy backend to backend EC2
+    needs: deploy-ai
+    runs-on: ubuntu-latest
+    environment: dev
+    timeout-minutes: 15
+    env:
+      DEPLOY_PREFIX: s3://${{ vars.DEPLOY_BUCKET }}/dev/backend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      # backend 키 목록에 있는 Secrets로만 .env를 만든다(ROC-139).
       - name: Write .env
         env:
           DB_URL: ${{ secrets.DB_URL }}
           DB_USERNAME: ${{ secrets.DB_USERNAME }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
-          NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
-          NAVER_SEARCHAD_CUSTOMER_ID: ${{ secrets.NAVER_SEARCHAD_CUSTOMER_ID }}
-          NAVER_SEARCHAD_API_KEY: ${{ secrets.NAVER_SEARCHAD_API_KEY }}
-          NAVER_SEARCHAD_SECRET_KEY: ${{ secrets.NAVER_SEARCHAD_SECRET_KEY }}
-          IMAGE_PREFIX: ${{ vars.ECR_REGISTRY }}/${{ vars.ECR_REPOSITORY_PREFIX }}
+          BACKEND_IMAGE: ${{ vars.ECR_REGISTRY }}/${{ vars.ECR_REPOSITORY_PREFIX }}/backend:${{ env.IMAGE_TAG }}
         run: |
-          scripts/write-env.sh env/dev.env.example "$RUNNER_TEMP/dev.env"
-          printf 'BACKEND_IMAGE=%s\nAI_IMAGE=%s\n' \
-            "$IMAGE_PREFIX/backend:$IMAGE_TAG" "$IMAGE_PREFIX/ai:$IMAGE_TAG" >> "$RUNNER_TEMP/dev.env"
+          scripts/write-env.sh env/dev.backend.env.example "$RUNNER_TEMP/backend.env"
+          printf 'BACKEND_IMAGE=%s\n' "$BACKEND_IMAGE" >> "$RUNNER_TEMP/backend.env"
 
       - name: Upload deploy files
         run: |
-          aws s3 cp --quiet deploy/dev/compose.yaml "$DEPLOY_PREFIX/compose.yaml"
+          aws s3 cp --quiet deploy/dev/backend.compose.yaml "$DEPLOY_PREFIX/compose.yaml"
           aws s3 cp --quiet deploy/dev/deploy.sh "$DEPLOY_PREFIX/deploy.sh"
-          aws s3 cp --quiet "$RUNNER_TEMP/dev.env" "$DEPLOY_PREFIX/.env"
-          rm -f "$RUNNER_TEMP/dev.env"
+          aws s3 cp --quiet "$RUNNER_TEMP/backend.env" "$DEPLOY_PREFIX/.env"
+          rm -f "$RUNNER_TEMP/backend.env"
 
-      # EC2에서 deploy.sh를 실행하고 끝날 때까지 기다린다. 결과 로그를 그대로 보여 준다.
-      - name: Run deploy on EC2
-        run: |
-          params="$(jq -n --arg prefix "$DEPLOY_PREFIX" --arg region "$AWS_REGION" '{commands: [
-            "set -euo pipefail",
-            "aws s3 cp --region \($region) --quiet \($prefix)/deploy.sh /tmp/deploy.sh",
-            "bash /tmp/deploy.sh \($prefix) \($region)"
-          ]}')"
-          command_id="$(aws ssm send-command \
-            --instance-ids "$INSTANCE_ID" \
-            --document-name AWS-RunShellScript \
-            --comment "deploy-dev run $GITHUB_RUN_ID" \
-            --timeout-seconds 600 \
-            --parameters "$params" \
-            --query Command.CommandId --output text)"
-          echo "SSM command: $command_id"
-
-          status=Pending
-          for _ in $(seq 1 120); do
-            sleep 5
-            status="$(aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" \
-              --query Status --output text 2>/dev/null || echo Pending)"
-            case "$status" in Pending|InProgress|Delayed) continue ;; *) break ;; esac
-          done
-
-          aws ssm get-command-invocation --command-id "$command_id" --instance-id "$INSTANCE_ID" \
-            --query '[StandardOutputContent, StandardErrorContent]' --output text || true
-          echo "결과: $status"
-          [[ "$status" == "Success" ]]
+      # backend 컨테이너 안에서 AI 서버(내부 도메인)까지 요청이 가는지 함께 확인한다.
+      - name: Run deploy on backend EC2
+        env:
+          INSTANCE_ID: ${{ vars.BACKEND_INSTANCE_ID }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          AI_HEALTH_URL: ${{ vars.AI_INTERNAL_URL }}/health
+        run: scripts/remote-deploy.sh "$INSTANCE_ID" "$DEPLOY_PREFIX" "$AWS_REGION" backend "$AI_HEALTH_URL"
 
   deploy-frontend:
     name: Deploy frontend to S3
@@ -213,7 +223,7 @@ jobs:
 
   smoke-test:
     name: Smoke test
-    needs: [deploy-server, deploy-frontend]
+    needs: [deploy-backend, deploy-frontend]
     runs-on: ubuntu-latest
     environment: dev
     timeout-minutes: 5

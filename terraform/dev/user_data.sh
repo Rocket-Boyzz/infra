@@ -10,7 +10,7 @@ curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose \
   "https://github.com/docker/compose/releases/download/v2.29.7/docker-compose-linux-x86_64"
 chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
 
-# t3.small(2GB)에서 JVM과 Python 서버를 함께 띄우므로 스왑을 둔다.
+# t3.small(2GB)에서 메모리가 모자라 서버가 죽지 않도록 스왑을 둔다.
 if [[ ! -f /swapfile ]]; then
   dd if=/dev/zero of=/swapfile bs=1M count=2048
   chmod 600 /swapfile

@@ -1,5 +1,5 @@
 # 프론트 정적 파일(S3)과 CloudFront. 브라우저는 CloudFront 주소 하나만 쓴다.
-#   /api/*, /actuator/health → EC2 backend(8080)
+#   /api/*, /actuator/health → backend EC2(8080)
 #   그 밖의 경로            → S3 정적 파일 (확장자 없는 경로는 index.html)
 # Route 53 도메인은 아직 없어 CloudFront 기본 도메인을 쓴다.
 
@@ -57,7 +57,7 @@ resource "aws_cloudfront_distribution" "this" {
   # CloudFront → EC2 구간은 dev에서는 HTTP다. 보안 그룹이 CloudFront 외 접근을 막는다.
   origin {
     origin_id   = "backend"
-    domain_name = aws_eip.app.public_dns
+    domain_name = aws_eip.backend.public_dns
 
     custom_origin_config {
       http_port              = 8080

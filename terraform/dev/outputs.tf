@@ -14,7 +14,9 @@ output "github_environment_variables" {
     DEPLOY_BUCKET              = aws_s3_bucket.deploy.bucket
     FRONTEND_BUCKET            = aws_s3_bucket.frontend.bucket
     CLOUDFRONT_DISTRIBUTION_ID = aws_cloudfront_distribution.this.id
-    EC2_INSTANCE_ID            = aws_instance.app.id
+    BACKEND_INSTANCE_ID        = aws_instance.server["backend"].id
+    AI_INSTANCE_ID             = aws_instance.server["ai"].id
+    AI_INTERNAL_URL            = "http://${aws_route53_record.ai.fqdn}:8000"
     DEV_BASE_URL               = "https://${aws_cloudfront_distribution.this.domain_name}"
   }
 }
