@@ -1,0 +1,10 @@
+# backend 저장소를 빌드 컨텍스트로 쓸 때 제외할 것 (BuildKit이 Dockerfile 옆의 이 파일을 읽는다)
+.git
+.gradle
+.idea
+.claude
+build
+bin
+.env
+*.env
+Key_Value.txt

@@ -1,0 +1,38 @@
+# dev 서버(EC2)에서 실행하는 서비스 구성. Redis는 넣지 않는다.
+# 이미지 주소와 환경변수 값은 같은 폴더의 .env에서 읽는다(deploy-dev 워크플로가 만든다).
+# 서비스마다 필요한 키만 넘긴다(ADR-018). 네이버 키는 호출 주체가 정해지면(ADR-001) 해당 서비스에 추가한다.
+name: naeil-dev
+
+services:
+  backend:
+    image: ${BACKEND_IMAGE:?BACKEND_IMAGE가 .env에 없습니다}
+    restart: unless-stopped
+    ports:
+      # 보안 그룹이 CloudFront에서 오는 요청만 받는다.
+      - "8080:8080"
+    environment:
+      DB_URL: ${DB_URL:-}
+      DB_USERNAME: ${DB_USERNAME:-}
+      DB_PASSWORD: ${DB_PASSWORD:-}
+    healthcheck:
+      # JRE 이미지에 curl이 없어 bash의 /dev/tcp로 확인한다.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+
+  ai:
+    image: ${AI_IMAGE:?AI_IMAGE가 .env에 없습니다}
+    restart: unless-stopped
+    # 외부에 포트를 열지 않는다. backend만 내부망(http://ai:8000)으로 부른다(ADR-001).
+    expose:
+      - "8000"
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
