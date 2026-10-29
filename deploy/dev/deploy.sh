@@ -1,21 +1,24 @@
 #!/usr/bin/env bash
-# dev 서버(EC2)에서 SSM Run Command로 실행한다.
-# deploy-dev 워크플로가 S3에 올린 compose.yaml과 .env를 받아 서비스를 다시 띄우고,
-# backend 컨테이너에서 AI 서버까지 요청이 가는지 확인한다.
+# dev 서버(EC2)에서 SSM Run Command로 실행한다. backend 서버와 AI 서버가 같은 스크립트를 쓴다.
+# deploy-dev 워크플로가 S3에 올린 compose.yaml과 .env를 받아 서비스를 다시 띄운다.
+# 확인 주소를 주면, 띄운 컨테이너 안에서 그 주소로 요청이 가는지 확인한다(backend → AI 연결 확인).
 #
-# 사용: deploy.sh <S3 경로> <AWS 리전>
-#   예: deploy.sh s3://naeil-dev-deploy-xxxx/dev ap-northeast-2
+# 사용: deploy.sh <S3 경로> <AWS 리전> <서비스> [확인 주소]
+#   예: deploy.sh s3://naeil-dev-deploy-xxxx/dev/ai ap-northeast-2 ai
+#       deploy.sh s3://naeil-dev-deploy-xxxx/dev/backend ap-northeast-2 backend http://ai.naeil-dev.internal:8000/health
 set -euo pipefail
 
-if [[ $# -ne 2 ]]; then
-  echo "사용: $0 <S3 경로> <AWS 리전>" >&2
+if [[ $# -lt 3 || $# -gt 4 ]]; then
+  echo "사용: $0 <S3 경로> <AWS 리전> <서비스> [확인 주소]" >&2
   exit 2
 fi
 
 s3_prefix="$1"
 region="$2"
-app_dir=/opt/naeil-dev
-project=naeil-dev
+service="$3"
+check_url="${4:-}"
+app_dir="/opt/naeil-dev/$service"
+project="naeil-dev-$service"
 
 mkdir -p "$app_dir"
 cd "$app_dir"
@@ -25,19 +28,21 @@ aws s3 cp --region "$region" --quiet "$s3_prefix/compose.yaml" compose.yaml
 (umask 077 && aws s3 cp --region "$region" --quiet "$s3_prefix/.env" .env)
 aws s3 rm --region "$region" --quiet "$s3_prefix/.env"
 
-registry="$(grep -E '^BACKEND_IMAGE=' .env | cut -d= -f2 | cut -d/ -f1)"
+registry="$(grep -E '^[A-Z_]+_IMAGE=' .env | head -n 1 | cut -d= -f2 | cut -d/ -f1)"
 aws ecr get-login-password --region "$region" \
   | docker login --username AWS --password-stdin "$registry" > /dev/null
 
-echo "== 서비스 배포"
+echo "== $service 배포"
 docker compose -p "$project" up -d --pull always --remove-orphans --wait --wait-timeout 300
 docker compose -p "$project" ps
 
-echo "== backend → AI 연결 확인"
-backend_id="$(docker compose -p "$project" ps -q backend)"
-docker run --rm --network "container:$backend_id" curlimages/curl:8.11.1 \
-  -fsS --max-time 10 http://ai:8000/health
-echo
+if [[ -n "$check_url" ]]; then
+  echo "== $service → $check_url 연결 확인"
+  container_id="$(docker compose -p "$project" ps -q "$service")"
+  docker run --rm --network "container:$container_id" curlimages/curl:8.11.1 \
+    -fsS --max-time 10 --retry 5 --retry-delay 3 --retry-all-errors "$check_url"
+  echo
+fi
 
 docker image prune -f > /dev/null
 echo "배포 완료"

@@ -28,10 +28,22 @@ variable "vpc_cidr" {
   default     = "10.20.0.0/16"
 }
 
-variable "ec2_instance_type" {
-  description = "backend·AI 컨테이너를 함께 띄우는 EC2 유형"
+variable "backend_instance_type" {
+  description = "backend EC2 유형"
   type        = string
   default     = "t3.small"
+}
+
+variable "ai_instance_type" {
+  description = "AI 서버 EC2 유형"
+  type        = string
+  default     = "t3.small"
+}
+
+variable "internal_domain" {
+  description = "VPC 안에서만 쓰는 도메인. backend는 ai.<이 도메인>으로 AI 서버를 부른다."
+  type        = string
+  default     = "naeil-dev.internal"
 }
 
 variable "db_instance_class" {

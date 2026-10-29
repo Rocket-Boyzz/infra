@@ -61,41 +61,55 @@ resource "aws_route_table_association" "public" {
   route_table_id = aws_route_table.public.id
 }
 
-# EC2: CloudFront에서 오는 8080 요청만 받는다. SSH는 열지 않고 SSM으로 접속한다.
+# 서버 보안 그룹. SSH는 열지 않고 SSM으로 접속한다.
+#   backend: CloudFront에서 오는 8080만 받는다.
+#   ai:      backend 서버에서 오는 8000만 받는다(외부 비공개, ADR-001).
 data "aws_ec2_managed_prefix_list" "cloudfront" {
   name = "com.amazonaws.global.cloudfront.origin-facing"
 }
 
-resource "aws_security_group" "app" {
-  name        = "${var.name}-app"
-  description = "backend from CloudFront only"
+resource "aws_security_group" "server" {
+  for_each = toset(["backend", "ai"])
+
+  name        = "${var.name}-${each.key}"
+  description = "${each.key} server"
   vpc_id      = aws_vpc.this.id
 }
 
-resource "aws_vpc_security_group_ingress_rule" "app_from_cloudfront" {
-  security_group_id = aws_security_group.app.id
+resource "aws_vpc_security_group_ingress_rule" "backend_from_cloudfront" {
+  security_group_id = aws_security_group.server["backend"].id
   prefix_list_id    = data.aws_ec2_managed_prefix_list.cloudfront.id
   ip_protocol       = "tcp"
   from_port         = 8080
   to_port           = 8080
 }
 
-resource "aws_vpc_security_group_egress_rule" "app_all" {
-  security_group_id = aws_security_group.app.id
+resource "aws_vpc_security_group_ingress_rule" "ai_from_backend" {
+  security_group_id            = aws_security_group.server["ai"].id
+  referenced_security_group_id = aws_security_group.server["backend"].id
+  ip_protocol                  = "tcp"
+  from_port                    = 8000
+  to_port                      = 8000
+}
+
+resource "aws_vpc_security_group_egress_rule" "server_all" {
+  for_each = aws_security_group.server
+
+  security_group_id = each.value.id
   cidr_ipv4         = "0.0.0.0/0"
   ip_protocol       = "-1"
 }
 
-# RDS: EC2 보안 그룹에서 오는 5432만 받는다.
+# RDS: backend 서버에서 오는 5432만 받는다. AI 서버는 DB에 접속하지 않는다.
 resource "aws_security_group" "db" {
   name        = "${var.name}-db"
-  description = "PostgreSQL from app only"
+  description = "PostgreSQL from backend only"
   vpc_id      = aws_vpc.this.id
 }
 
 resource "aws_vpc_security_group_ingress_rule" "db_from_app" {
   security_group_id            = aws_security_group.db.id
-  referenced_security_group_id = aws_security_group.app.id
+  referenced_security_group_id = aws_security_group.server["backend"].id
   ip_protocol                  = "tcp"
   from_port                    = 5432
   to_port                      = 5432

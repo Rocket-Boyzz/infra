@@ -97,7 +97,8 @@ data "aws_iam_policy_document" "github_deploy" {
     sid     = "RunDeploy"
     actions = ["ssm:SendCommand"]
     resources = [
-      aws_instance.app.arn,
+      aws_instance.server["backend"].arn,
+      aws_instance.server["ai"].arn,
       "arn:aws:ssm:${var.region}::document/AWS-RunShellScript",
     ]
   }
