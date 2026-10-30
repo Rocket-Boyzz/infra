@@ -39,19 +39,3 @@ output "db_password" {
   value       = random_password.db.result
   sensitive   = true
 }
-
-# 팀원 로컬 접근 (docs/dev-data-access.md)
-output "data_team_access" {
-  description = "팀원 DB·S3 접근에 필요한 값. 비밀번호는 Parameter Store에서 읽는다"
-  value = {
-    iam_group            = aws_iam_group.data_team.name
-    tunnel_instance_id   = aws_instance.server["backend"].id
-    db_host              = aws_db_instance.this.address
-    db_port              = aws_db_instance.this.port
-    db_name              = var.db_name
-    db_password_params   = { for k, p in aws_ssm_parameter.db_access_password : k => p.name }
-    image_bucket         = aws_s3_bucket.images.bucket
-    image_prefix         = "product-images/"
-    image_public_baseurl = "https://${aws_cloudfront_distribution.this.domain_name}"
-  }
-}
