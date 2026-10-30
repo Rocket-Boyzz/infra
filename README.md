@@ -24,7 +24,7 @@
 scripts/write-env.sh env/dev.backend.env.example .env
 ```
 
-- 목록에 `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`가 있는데 값이 비어 있으면 실패한다.
+- 목록에 있는 필수 키(`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, 이미지 저장소 4개)의 값이 비어 있으면 실패한다. 필수 키 목록은 `scripts/write-env.sh`의 `REQUIRED_KEYS`에 있다.
 - 나머지 키는 비어 있으면 경고만 하고 건너뛴다(아직 사용처가 정해지지 않은 키).
 - 값은 출력하지 않고 키 이름만 출력한다. 만들어진 `.env`는 권한 600이다.
 
@@ -41,5 +41,4 @@ CloudFront·S3(프론트) → backend EC2 → AI EC2, RDS PostgreSQL 구성을 T
 
 ## 아직 정하지 않은 것
 - 배포 구성 확정·환경 구분 (ADR-022 미정). 지금 구성은 아키텍처 다이어그램 §5를 따른 dev 환경이다.
-- 네이버 API 호출 주체(백엔드 / AI 서버)와 키를 넘길 서비스 (ADR-001)
 - 사용할 LLM 모델 (ADR-003)

@@ -1,5 +1,6 @@
 # 프론트 정적 파일(S3)과 CloudFront. 브라우저는 CloudFront 주소 하나만 쓴다.
 #   /api/*, /actuator/health → backend EC2(8080)
+#   /product-images/*        → 상품 이미지 S3 (images.tf)
 #   그 밖의 경로            → S3 정적 파일 (확장자 없는 경로는 index.html)
 # Route 53 도메인은 아직 없어 CloudFront 기본 도메인을 쓴다.
 
@@ -54,6 +55,12 @@ resource "aws_cloudfront_distribution" "this" {
     origin_access_control_id = aws_cloudfront_origin_access_control.frontend.id
   }
 
+  origin {
+    origin_id                = "images"
+    domain_name              = aws_s3_bucket.images.bucket_regional_domain_name
+    origin_access_control_id = aws_cloudfront_origin_access_control.images.id
+  }
+
   # CloudFront → EC2 구간은 dev에서는 HTTP다. 보안 그룹이 CloudFront 외 접근을 막는다.
   origin {
     origin_id   = "backend"
@@ -90,6 +97,17 @@ resource "aws_cloudfront_distribution" "this" {
     cache_policy_id          = data.aws_cloudfront_cache_policy.disabled.id
     origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_viewer_except_host.id
     compress                 = true
+  }
+
+  # 이미지 키에 매번 새 이미지 ID가 들어가 같은 주소의 내용이 바뀌지 않으므로 오래 캐시한다.
+  ordered_cache_behavior {
+    path_pattern           = "/product-images/*"
+    target_origin_id       = "images"
+    viewer_protocol_policy = "redirect-to-https"
+    allowed_methods        = ["GET", "HEAD"]
+    cached_methods         = ["GET", "HEAD"]
+    cache_policy_id        = data.aws_cloudfront_cache_policy.optimized.id
+    compress               = true
   }
 
   ordered_cache_behavior {

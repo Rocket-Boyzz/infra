@@ -13,6 +13,7 @@ output "github_environment_variables" {
     ECR_REPOSITORY_PREFIX      = var.name
     DEPLOY_BUCKET              = aws_s3_bucket.deploy.bucket
     FRONTEND_BUCKET            = aws_s3_bucket.frontend.bucket
+    IMAGE_BUCKET               = aws_s3_bucket.images.bucket
     CLOUDFRONT_DISTRIBUTION_ID = aws_cloudfront_distribution.this.id
     BACKEND_INSTANCE_ID        = aws_instance.server["backend"].id
     AI_INSTANCE_ID             = aws_instance.server["ai"].id
@@ -22,6 +23,7 @@ output "github_environment_variables" {
 }
 
 # Environment dev 의 Secrets(DB_URL, DB_USERNAME, DB_PASSWORD)에 넣는다.
+# 나머지 Secrets(JWT_SECRET, 소셜 로그인, 네이버, OpenAI)는 직접 만든다: docs/deploy-dev.md
 output "db_url" {
   description = "backend DB_URL"
   value       = "jdbc:postgresql://${aws_db_instance.this.address}:${aws_db_instance.this.port}/${var.db_name}"

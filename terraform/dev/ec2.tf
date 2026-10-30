@@ -85,8 +85,11 @@ resource "aws_instance" "server" {
     encrypted   = true
   }
 
+  # 컨테이너(Docker 브리지 네트워크)에서도 IAM 역할 자격 증명을 받도록 응답 홉을 2로 둔다.
+  # backend는 이 자격 증명으로 상품 이미지를 S3에 올린다(images.tf).
   metadata_options {
-    http_tokens = "required"
+    http_tokens                 = "required"
+    http_put_response_hop_limit = 2
   }
 
   # 새 AMI가 나와도 서버를 다시 만들지 않는다.

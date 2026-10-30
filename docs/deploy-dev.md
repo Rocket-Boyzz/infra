@@ -4,6 +4,7 @@
 
 ```
 브라우저 ─HTTPS─ CloudFront ─┬─ /*                        → S3 (프론트 정적 파일, 확장자 없는 경로는 index.html)
+                             ├─ /product-images/*         → S3 (상품 이미지. backend가 올림)
                              └─ /api/*, /actuator/health → backend EC2:8080 ─┬─ http://ai.naeil-dev.internal:8000 → AI EC2 (외부 비공개)
                                                                              └─ RDS PostgreSQL (프라이빗 서브넷)
 ```
@@ -15,6 +16,7 @@
 | 서버 간 연결 | backend → `ai.naeil-dev.internal`(VPC 내부 DNS). AI 8000은 backend 보안 그룹에서만 받음 | `terraform/dev/ec2.tf`, `network.tf` |
 | DB | RDS PostgreSQL 17(db.t4g.micro). backend 서버만 접속. Multi-AZ 없음 | `terraform/dev/rds.tf` |
 | 프론트 | S3 + CloudFront(기본 도메인) | `terraform/dev/frontend.tf` |
+| 상품 이미지 | S3(비공개). backend가 서버 IAM 역할로 올리고 지우며, 브라우저는 CloudFront `/product-images/*`로 받음 | `terraform/dev/images.tf` |
 | 이미지·배포 파일 | ECR(`naeil-dev/backend`, `naeil-dev/ai`), 배포용 S3 | `terraform/dev/deploy.tf` |
 | GitHub 권한 | OIDC 역할. 이 저장소 Environment `dev`에서만 받음 | `terraform/dev/github-oidc.tf` |
 | 이미지 | backend·ai Dockerfile(앱 레포를 빌드 컨텍스트로 씀) | `docker/` |
@@ -54,12 +56,22 @@ Secrets:
 | `DB_URL` | `terraform output -raw db_url` | backend |
 | `DB_USERNAME` | `terraform output -raw db_username` | backend |
 | `DB_PASSWORD` | `terraform output -raw db_password` | backend |
+| `JWT_SECRET` | JWT 서명 키. `openssl rand -base64 48` 결과. 없으면 backend가 뜨지 않는다 | backend |
+| `OAUTH_KAKAO_CLIENT_ID`, `OAUTH_KAKAO_CLIENT_SECRET` | 카카오 로그인 키. 선택(비우면 그 제공자 로그인 불가) | backend (`KAKAO_CLIENT_ID` 등으로 넘김) |
+| `OAUTH_NAVER_CLIENT_ID`, `OAUTH_NAVER_CLIENT_SECRET` | 네이버 로그인 키. 선택 | backend (`NAVER_CLIENT_ID` 등으로 넘김) |
+| `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_GOOGLE_CLIENT_SECRET` | 구글 로그인 키. 선택 | backend (`GOOGLE_CLIENT_ID` 등으로 넘김) |
+| `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET` | 네이버 데이터랩 쇼핑인사이트 키(ADR-025) | AI |
+| `NAVER_SEARCHAD_CUSTOMER_ID`, `NAVER_SEARCHAD_API_KEY`, `NAVER_SEARCHAD_SECRET_KEY` | 네이버 검색광고 API 키(ADR-025) | AI |
 | `OPENAI_API_KEY` | OpenAI 키. 아직 쓰는 곳이 없으면 비워 둬도 된다 | AI |
 | `APP_REPOS_TOKEN` | backend·ai·frontend 저장소 Contents 읽기 권한만 준 fine-grained 토큰(비공개 저장소 checkout용) | 워크플로 |
 
 ```bash
 terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocket-Boyzz/infra
 ```
+
+- 소셜 로그인 Secrets에 `OAUTH_`를 붙인 이유: backend의 네이버 로그인 키와 AI 서버의 네이버 데이터랩 키가 같은 이름(`NAVER_CLIENT_ID` 등)을 쓰기 때문이다. 두 서비스가 같은 네이버 애플리케이션이면 같은 값을 넣는다.
+- backend의 이미지 저장소(`STORAGE_TYPE=s3`, `S3_BUCKET`, `S3_REGION`, `IMAGE_PUBLIC_BASE_URL`)와 소셜 로그인 콜백 주소(`OAUTH_ALLOWED_REDIRECT_URIS`)는 Secrets가 아니다. 워크플로가 위 Variables(`IMAGE_BUCKET`, `AWS_REGION`, `DEV_BASE_URL`)로 채운다.
+  - 콜백 주소: `<DEV_BASE_URL>/oauth/callback/kakao`, `.../naver`, `.../google`. 소셜 로그인을 쓰려면 각 제공자 개발자 콘솔에 같은 주소를 등록한다.
 
 마지막으로 저장소 변수(Repository variables) `DEV_DEPLOY_ENABLED`를 `true`로 둔다. 이 값이 없으면 워크플로는 실행되지만 작업을 모두 건너뛴다.
 
@@ -142,7 +154,6 @@ jobs:
 - **도메인(Route 53)·HTTPS 인증서:** 도메인이 없어 CloudFront 기본 도메인을 쓴다. CloudFront → backend EC2 구간은 HTTP다(보안 그룹이 CloudFront 외 접근을 막음).
 - **AI 서버 프라이빗 서브넷:** NAT Gateway나 VPC 엔드포인트가 없어 AI EC2도 퍼블릭 서브넷에 두고(이미지 pull용 외부 연결), 들어오는 요청은 보안 그룹으로 backend 서버만 허용한다.
 - **backend가 AI를 부르는 API와 주소 설정:** backend 코드에 아직 AI 호출이 없다. backend가 AI 서버 주소를 읽는 환경변수 이름이 정해지면 `env/dev.backend.env.example`과 `backend.compose.yaml`에 `http://ai.naeil-dev.internal:8000`으로 넣는다. 그 전까지는 backend 컨테이너 네트워크에서 AI를 직접 불러 연결을 확인한다.
-- **backend의 RDS 사용:** backend develop은 아직 H2를 쓴다. PostgreSQL 설정(PR #41, ROC-103)이 병합되면 `DB_URL` 등을 읽는다.
-- **상품 이미지 업로드용 S3:** 업로드 기능 작업 때 추가한다(아키텍처 §4).
+- **소셜 로그인 콜백 화면:** frontend develop에 `/oauth/callback/*` 화면이 아직 없다. 생기면 각 제공자 콘솔에 dev 콜백 주소를 등록한다.
 - **Terraform 상태 공유:** 로컬 상태 파일. 여러 명이 적용하게 되면 S3 backend로 옮긴다.
-- 정해지지 않은 결정: 스테이징·운영 환경 구분(ADR-022), 네이버 키를 넘길 서버(ADR-001).
+- 정해지지 않은 결정: 스테이징·운영 환경 구분(ADR-022).

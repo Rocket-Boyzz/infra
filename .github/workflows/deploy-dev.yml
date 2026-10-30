@@ -149,6 +149,11 @@ jobs:
       # AI 서버 키 목록에 있는 Secrets로만 .env를 만든다(ROC-139). DB 키는 넘기지 않는다.
       - name: Write .env
         env:
+          NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
+          NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
+          NAVER_SEARCHAD_CUSTOMER_ID: ${{ secrets.NAVER_SEARCHAD_CUSTOMER_ID }}
+          NAVER_SEARCHAD_API_KEY: ${{ secrets.NAVER_SEARCHAD_API_KEY }}
+          NAVER_SEARCHAD_SECRET_KEY: ${{ secrets.NAVER_SEARCHAD_SECRET_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           AI_IMAGE: ${{ vars.ECR_REGISTRY }}/${{ vars.ECR_REPOSITORY_PREFIX }}/ai:${{ env.IMAGE_TAG }}
         run: |
@@ -189,12 +194,26 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
-      # backend 키 목록에 있는 Secrets로만 .env를 만든다(ROC-139).
+      # backend 키 목록에 있는 값으로만 .env를 만든다(ROC-139).
+      # 소셜 로그인 키는 AI 서버의 네이버 키와 이름이 겹쳐 Secrets에 OAUTH_를 붙여 둔다.
+      # 이미지 저장소·콜백 주소는 비밀값이 아니라 Terraform 출력(Environment 변수)으로 채운다.
       - name: Write .env
         env:
           DB_URL: ${{ secrets.DB_URL }}
           DB_USERNAME: ${{ secrets.DB_USERNAME }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          KAKAO_CLIENT_ID: ${{ secrets.OAUTH_KAKAO_CLIENT_ID }}
+          KAKAO_CLIENT_SECRET: ${{ secrets.OAUTH_KAKAO_CLIENT_SECRET }}
+          NAVER_CLIENT_ID: ${{ secrets.OAUTH_NAVER_CLIENT_ID }}
+          NAVER_CLIENT_SECRET: ${{ secrets.OAUTH_NAVER_CLIENT_SECRET }}
+          GOOGLE_CLIENT_ID: ${{ secrets.OAUTH_GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.OAUTH_GOOGLE_CLIENT_SECRET }}
+          OAUTH_ALLOWED_REDIRECT_URIS: ${{ vars.DEV_BASE_URL }}/oauth/callback/kakao,${{ vars.DEV_BASE_URL }}/oauth/callback/naver,${{ vars.DEV_BASE_URL }}/oauth/callback/google
+          STORAGE_TYPE: s3
+          IMAGE_PUBLIC_BASE_URL: ${{ vars.DEV_BASE_URL }}
+          S3_BUCKET: ${{ vars.IMAGE_BUCKET }}
+          S3_REGION: ${{ vars.AWS_REGION }}
           BACKEND_IMAGE: ${{ vars.ECR_REGISTRY }}/${{ vars.ECR_REPOSITORY_PREFIX }}/backend:${{ env.IMAGE_TAG }}
         run: |
           scripts/write-env.sh env/dev.backend.env.example "$RUNNER_TEMP/backend.env"
