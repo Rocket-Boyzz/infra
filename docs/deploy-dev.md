@@ -57,11 +57,9 @@ Secrets:
 | `DB_USERNAME` | `terraform output -raw db_username` | backend |
 | `DB_PASSWORD` | `terraform output -raw db_password` | backend |
 | `JWT_SECRET` | JWT 서명 키. `openssl rand -base64 48` 결과. 없으면 backend가 뜨지 않는다 | backend |
-| `OAUTH_KAKAO_CLIENT_ID`, `OAUTH_KAKAO_CLIENT_SECRET` | 카카오 로그인 키. 선택(비우면 그 제공자 로그인 불가) | backend (`KAKAO_CLIENT_ID` 등으로 넘김) |
-| `OAUTH_NAVER_CLIENT_ID`, `OAUTH_NAVER_CLIENT_SECRET` | 네이버 로그인 키. 선택 | backend (`NAVER_CLIENT_ID` 등으로 넘김) |
-| `OAUTH_GOOGLE_CLIENT_ID`, `OAUTH_GOOGLE_CLIENT_SECRET` | 구글 로그인 키. 선택 | backend (`GOOGLE_CLIENT_ID` 등으로 넘김) |
-| `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET` | 네이버 데이터랩 쇼핑인사이트 키(ADR-025) | AI |
-| `NAVER_SEARCHAD_CUSTOMER_ID`, `NAVER_SEARCHAD_API_KEY`, `NAVER_SEARCHAD_SECRET_KEY` | 네이버 검색광고 API 키(ADR-025) | AI |
+| `KAKAO_CLIENT_ID`, `KAKAO_CLIENT_SECRET` | 카카오 로그인 키(REST API 키, Client Secret). 선택(비우면 그 제공자 로그인 불가) | backend. `*_CLIENT_ID`는 프론트 빌드에도 넘김 |
+| `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET` | 네이버 로그인 키. 선택 | backend. `*_CLIENT_ID`는 프론트 빌드에도 넘김 |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | 구글 로그인 키. 선택 | backend. `*_CLIENT_ID`는 프론트 빌드에도 넘김 |
 | `OPENAI_API_KEY` | OpenAI 키. 아직 쓰는 곳이 없으면 비워 둬도 된다 | AI |
 | `APP_REPOS_TOKEN` | backend·ai·frontend 저장소 Contents 읽기 권한만 준 fine-grained 토큰(비공개 저장소 checkout용) | 워크플로 |
 
@@ -69,7 +67,8 @@ Secrets:
 terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocket-Boyzz/infra
 ```
 
-- 소셜 로그인 Secrets에 `OAUTH_`를 붙인 이유: backend의 네이버 로그인 키와 AI 서버의 네이버 데이터랩 키가 같은 이름(`NAVER_CLIENT_ID` 등)을 쓰기 때문이다. 두 서비스가 같은 네이버 애플리케이션이면 같은 값을 넣는다.
+- 소셜 로그인 클라이언트 ID는 프론트 빌드(`VITE_OAUTH_*_CLIENT_ID`)에도 같은 값으로 들어간다. 브라우저에 공개되는 값이고, Client Secret은 프론트에 넘기지 않는다.
+- 프론트는 `VITE_API_BASE_URL`을 비워서 빌드한다. 앱이 같은 출처의 `/api/v1`을 부르고, CloudFront가 `/api/*`를 backend로 보낸다.
 - backend의 이미지 저장소(`STORAGE_TYPE=s3`, `S3_BUCKET`, `S3_REGION`, `IMAGE_PUBLIC_BASE_URL`)와 소셜 로그인 콜백 주소(`OAUTH_ALLOWED_REDIRECT_URIS`)는 Secrets가 아니다. 워크플로가 위 Variables(`IMAGE_BUCKET`, `AWS_REGION`, `DEV_BASE_URL`)로 채운다.
   - 콜백 주소: `<DEV_BASE_URL>/oauth/callback/kakao`, `.../naver`, `.../google`. 소셜 로그인을 쓰려면 각 제공자 개발자 콘솔에 같은 주소를 등록한다.
 
@@ -155,5 +154,6 @@ jobs:
 - **AI 서버 프라이빗 서브넷:** NAT Gateway나 VPC 엔드포인트가 없어 AI EC2도 퍼블릭 서브넷에 두고(이미지 pull용 외부 연결), 들어오는 요청은 보안 그룹으로 backend 서버만 허용한다.
 - **backend가 AI를 부르는 API와 주소 설정:** backend 코드에 아직 AI 호출이 없다. backend가 AI 서버 주소를 읽는 환경변수 이름이 정해지면 `env/dev.backend.env.example`과 `backend.compose.yaml`에 `http://ai.naeil-dev.internal:8000`으로 넣는다. 그 전까지는 backend 컨테이너 네트워크에서 AI를 직접 불러 연결을 확인한다.
 - **소셜 로그인 콜백 화면:** frontend develop에 `/oauth/callback/*` 화면이 아직 없다. 생기면 각 제공자 콘솔에 dev 콜백 주소를 등록한다.
+- **backend의 네이버 트렌드 API 키:** 공통 ADR-025가 2026-10-30에 "backend가 호출"로 바뀌었다. backend 레포에 키 이름이 정해지면 `env/dev.backend.env.example`, `backend.compose.yaml`, 워크플로, 위 Secrets 표에 추가한다.
 - **Terraform 상태 공유:** 로컬 상태 파일. 여러 명이 적용하게 되면 S3 backend로 옮긴다.
 - 정해지지 않은 결정: 스테이징·운영 환경 구분(ADR-022).

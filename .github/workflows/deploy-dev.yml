@@ -149,11 +149,6 @@ jobs:
       # AI 서버 키 목록에 있는 Secrets로만 .env를 만든다(ROC-139). DB 키는 넘기지 않는다.
       - name: Write .env
         env:
-          NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
-          NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
-          NAVER_SEARCHAD_CUSTOMER_ID: ${{ secrets.NAVER_SEARCHAD_CUSTOMER_ID }}
-          NAVER_SEARCHAD_API_KEY: ${{ secrets.NAVER_SEARCHAD_API_KEY }}
-          NAVER_SEARCHAD_SECRET_KEY: ${{ secrets.NAVER_SEARCHAD_SECRET_KEY }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           AI_IMAGE: ${{ vars.ECR_REGISTRY }}/${{ vars.ECR_REPOSITORY_PREFIX }}/ai:${{ env.IMAGE_TAG }}
         run: |
@@ -195,7 +190,6 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
 
       # backend 키 목록에 있는 값으로만 .env를 만든다(ROC-139).
-      # 소셜 로그인 키는 AI 서버의 네이버 키와 이름이 겹쳐 Secrets에 OAUTH_를 붙여 둔다.
       # 이미지 저장소·콜백 주소는 비밀값이 아니라 Terraform 출력(Environment 변수)으로 채운다.
       - name: Write .env
         env:
@@ -203,12 +197,12 @@ jobs:
           DB_USERNAME: ${{ secrets.DB_USERNAME }}
           DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
-          KAKAO_CLIENT_ID: ${{ secrets.OAUTH_KAKAO_CLIENT_ID }}
-          KAKAO_CLIENT_SECRET: ${{ secrets.OAUTH_KAKAO_CLIENT_SECRET }}
-          NAVER_CLIENT_ID: ${{ secrets.OAUTH_NAVER_CLIENT_ID }}
-          NAVER_CLIENT_SECRET: ${{ secrets.OAUTH_NAVER_CLIENT_SECRET }}
-          GOOGLE_CLIENT_ID: ${{ secrets.OAUTH_GOOGLE_CLIENT_ID }}
-          GOOGLE_CLIENT_SECRET: ${{ secrets.OAUTH_GOOGLE_CLIENT_SECRET }}
+          KAKAO_CLIENT_ID: ${{ secrets.KAKAO_CLIENT_ID }}
+          KAKAO_CLIENT_SECRET: ${{ secrets.KAKAO_CLIENT_SECRET }}
+          NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
+          NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           OAUTH_ALLOWED_REDIRECT_URIS: ${{ vars.DEV_BASE_URL }}/oauth/callback/kakao,${{ vars.DEV_BASE_URL }}/oauth/callback/naver,${{ vars.DEV_BASE_URL }}/oauth/callback/google
           STORAGE_TYPE: s3
           IMAGE_PUBLIC_BASE_URL: ${{ vars.DEV_BASE_URL }}
@@ -260,9 +254,14 @@ jobs:
       - run: npm ci
 
       # 브라우저는 CloudFront 주소 하나로 프론트와 API를 함께 부른다.
+      # VITE_API_BASE_URL을 비워 두면 앱이 같은 출처의 /api/v1을 부른다(CloudFront가 /api/*를 backend로 보냄).
+      # 소셜 로그인 클라이언트 ID는 backend와 같은 값이고 브라우저에 공개되는 값이다. 비어 있으면 버튼이 "준비 중"을 보여 준다.
       - name: Build
         env:
-          VITE_API_BASE_URL: ${{ vars.DEV_VITE_API_BASE_URL || vars.DEV_BASE_URL }}
+          VITE_API_BASE_URL: ""
+          VITE_OAUTH_KAKAO_CLIENT_ID: ${{ secrets.KAKAO_CLIENT_ID }}
+          VITE_OAUTH_NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
+          VITE_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
         run: npm run build
 
       - uses: aws-actions/configure-aws-credentials@v4

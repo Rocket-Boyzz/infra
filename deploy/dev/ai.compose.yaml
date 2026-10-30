@@ -11,11 +11,6 @@ services:
       # 보안 그룹이 backend 서버에서 오는 요청만 받는다(외부 비공개, ADR-001).
       - "8000:8000"
     environment:
-      NAVER_CLIENT_ID: ${NAVER_CLIENT_ID:-}
-      NAVER_CLIENT_SECRET: ${NAVER_CLIENT_SECRET:-}
-      NAVER_SEARCHAD_CUSTOMER_ID: ${NAVER_SEARCHAD_CUSTOMER_ID:-}
-      NAVER_SEARCHAD_API_KEY: ${NAVER_SEARCHAD_API_KEY:-}
-      NAVER_SEARCHAD_SECRET_KEY: ${NAVER_SEARCHAD_SECRET_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
