@@ -6,13 +6,14 @@
 
 | 구분 | 위치 |
 |---|---|
-| 키 목록(값 없음) | `env/dev.env.example` |
+| 키 목록(값 없음) | 서버별로 나눈다: `env/dev.backend.env.example`, `env/dev.ai.env.example` |
 | 실제 값 | GitHub 저장소 **Settings > Environments > `dev`** 의 Secrets (키 이름은 목록과 같게) |
-| 서버의 `.env` | 배포할 때 `scripts/write-env.sh`가 Secrets 값으로 만든다 |
+| 서버의 `.env` | 배포할 때 `scripts/write-env.sh`가 그 서버의 목록에 있는 Secrets로만 만든다 |
 
 규칙
 - 실제 값은 커밋하지 않는다(ADR-018). `.env`, `Key_Value.txt`는 `.gitignore`에 등록되어 있다.
-- 키를 추가·삭제하면 `env/dev.env.example`과 GitHub Secrets를 함께 고친다.
+- 키는 그 키를 읽는 서버의 목록에만 둔다. AI 서버에는 DB 키를 넘기지 않는다.
+- 키를 추가·삭제하면 해당 서버의 목록 파일, `deploy/dev/<서버>.compose.yaml`의 `environment`, GitHub Secrets를 함께 고친다.
 - 값은 따옴표 없이 한 줄로 쓴다. backend는 `.env`를 따옴표째 읽는다.
 - 서비스가 새 환경변수를 읽게 되면, 그 앱 레포의 `.env.example`에도 같은 이름으로 적는다.
 
@@ -20,14 +21,24 @@
 
 ```bash
 # Secrets 값이 환경변수로 들어 있는 상태(GitHub Actions 등)에서 실행
-scripts/write-env.sh env/dev.env.example .env
+scripts/write-env.sh env/dev.backend.env.example .env
 ```
 
-- `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`가 비어 있으면 실패한다.
+- 목록에 있는 필수 키(`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, 이미지 저장소 4개)의 값이 비어 있으면 실패한다. 필수 키 목록은 `scripts/write-env.sh`의 `REQUIRED_KEYS`에 있다.
 - 나머지 키는 비어 있으면 경고만 하고 건너뛴다(아직 사용처가 정해지지 않은 키).
 - 값은 출력하지 않고 키 이름만 출력한다. 만들어진 `.env`는 권한 600이다.
 
+## dev 환경 배포
+
+CloudFront·S3(프론트) → backend EC2 → AI EC2, RDS PostgreSQL 구성을 Terraform으로 만들고, `Deploy dev` 워크플로로 배포한다. backend와 AI 서버는 서로 다른 EC2에서 실행한다. 앱 레포 develop에 push되면 그 서비스만 배포한다(앱 레포에 요청 워크플로 추가 필요). 설정·배포·확인 방법은 [docs/deploy-dev.md](docs/deploy-dev.md)에 있다.
+
+| 폴더 | 내용 |
+|---|---|
+| `terraform/dev/` | AWS dev 환경 |
+| `docker/` | backend·ai 이미지 |
+| `deploy/dev/` | 서버별 compose와 서버에서 실행하는 배포 스크립트 |
+| `.github/workflows/deploy-dev.yml` | 배포 워크플로 |
+
 ## 아직 정하지 않은 것
-- 배포 구성·환경 구분·CI/CD (ADR-022 미정). `docker-compose`와 배포 워크플로는 ROC-140에서 다룬다.
-- 네이버 API 호출 주체(백엔드 / AI 서버)와 키를 넘길 서비스 (ADR-001)
+- 배포 구성 확정·환경 구분 (ADR-022 미정). 지금 구성은 아키텍처 다이어그램 §5를 따른 dev 환경이다.
 - 사용할 LLM 모델 (ADR-003)

@@ -3,11 +3,12 @@
 # GitHub Actions에서는 Environment Secrets를 env로 넘긴 뒤 실행한다.
 #
 # 사용: scripts/write-env.sh <목록 파일> <출력 파일>
-#   예: scripts/write-env.sh env/dev.env.example .env
+#   예: scripts/write-env.sh env/dev.backend.env.example .env
 #
 # - 값은 화면·로그에 출력하지 않는다. 키 이름만 출력한다.
 # - REQUIRED_KEYS에 있는 키가 비어 있으면 파일을 만들지 않고 실패한다.
-# - 나머지 키는 비어 있으면 경고만 하고 .env에 넣지 않는다(아직 미정인 키).
+# - 나머지 키는 비어 있으면 경고만 하고 .env에 넣지 않는다(선택 키, 아직 미정인 키).
+# - REQUIRED_KEYS는 목록 파일에 있는 키만 검사한다. 예: AI 서버 목록에는 DB 키가 없어 DB 키를 검사하지 않는다.
 set -euo pipefail
 
 if [[ $# -ne 2 ]]; then
@@ -19,7 +20,8 @@ example_file="$1"
 output_file="$2"
 
 # 없으면 서버가 기동하지 않는 키
-REQUIRED_KEYS=(DB_URL DB_USERNAME DB_PASSWORD)
+#   backend: DB 접속, JWT 서명 키(기본값 없음), S3 이미지 저장소(STORAGE_TYPE=s3이면 나머지 셋이 필요)
+REQUIRED_KEYS=(DB_URL DB_USERNAME DB_PASSWORD JWT_SECRET STORAGE_TYPE IMAGE_PUBLIC_BASE_URL S3_BUCKET S3_REGION)
 
 if [[ ! -f "$example_file" ]]; then
   echo "목록 파일이 없습니다: $example_file" >&2

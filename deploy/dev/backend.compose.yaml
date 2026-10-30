@@ -1,0 +1,36 @@
+# backend 서버(EC2)에서 실행하는 서비스 구성.
+# 이미지 주소와 환경변수 값은 같은 폴더의 .env에서 읽는다(deploy-dev 워크플로가 만든다).
+# 키 목록은 env/dev.backend.env.example과 같게 유지한다.
+name: naeil-dev-backend
+
+services:
+  backend:
+    image: ${BACKEND_IMAGE:?BACKEND_IMAGE가 .env에 없습니다}
+    restart: unless-stopped
+    ports:
+      # 보안 그룹이 CloudFront에서 오는 요청만 받는다.
+      - "8080:8080"
+    environment:
+      DB_URL: ${DB_URL:-}
+      DB_USERNAME: ${DB_USERNAME:-}
+      DB_PASSWORD: ${DB_PASSWORD:-}
+      JWT_SECRET: ${JWT_SECRET:-}
+      KAKAO_CLIENT_ID: ${KAKAO_CLIENT_ID:-}
+      KAKAO_CLIENT_SECRET: ${KAKAO_CLIENT_SECRET:-}
+      NAVER_CLIENT_ID: ${NAVER_CLIENT_ID:-}
+      NAVER_CLIENT_SECRET: ${NAVER_CLIENT_SECRET:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      OAUTH_ALLOWED_REDIRECT_URIS: ${OAUTH_ALLOWED_REDIRECT_URIS:-}
+      # S3 자격 증명은 EC2 IAM 역할(인스턴스 메타데이터)로 받는다.
+      STORAGE_TYPE: ${STORAGE_TYPE:-}
+      IMAGE_PUBLIC_BASE_URL: ${IMAGE_PUBLIC_BASE_URL:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_REGION: ${S3_REGION:-}
+    healthcheck:
+      # JRE 이미지에 curl이 없어 bash의 /dev/tcp로 확인한다.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
