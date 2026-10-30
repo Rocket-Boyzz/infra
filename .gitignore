@@ -10,3 +10,6 @@ Key_Value.txt
 *.tfstate.*
 *.tfvars
 crash.log
+
+### 로컬 테스트용으로 dev에서 받은 데이터 (docs/local-testing.md) ###
+local-data/

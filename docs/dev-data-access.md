@@ -1,6 +1,6 @@
 # dev DB·S3 팀원 접근 (ROC-166)
 
-팀원이 로컬 PC에서 dev 환경의 DB(RDS PostgreSQL)와 상품 이미지(S3)를 쓰는 방법이다.
+팀원이 로컬 PC에서 dev 환경의 DB(RDS PostgreSQL)와 상품 이미지(S3)를 쓰는 방법이다. 로컬 backend를 dev DB에 붙이거나 dev 데이터를 로컬 DB로 옮기는 방법은 [local-testing.md](local-testing.md)에 있다.
 
 - DB는 인터넷에 열려 있지 않다. backend EC2를 거치는 **SSM 포트 포워딩**으로 PC의 `localhost:15432`를 RDS에 연결한다. SSH 키와 보안 그룹 변경은 필요 없다.
 - 이미지는 S3 이미지 버킷의 `product-images/` 아래만 쓴다. 보기는 CloudFront 주소로 누구나 된다.
