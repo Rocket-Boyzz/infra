@@ -36,6 +36,7 @@ terraform apply
 ```
 
 - AWS 계정에 GitHub OIDC 공급자가 이미 있으면 `terraform apply -var create_github_oidc_provider=false`로 실행한다.
+- 배포 역할은 OIDC 토큰의 sub가 `<github_oidc_subject_prefix>:environment:dev`일 때만 받는다. infra 저장소는 변경 불가능한 식별자(immutable subject)를 써서 sub가 `repo:Rocket-Boyzz@<조직 ID>/infra@<저장소 ID>:...` 형식이다. 값은 `gh api repos/Rocket-Boyzz/infra/actions/oidc/customization/sub`의 `sub_claim_prefix`로 확인한다. 맞지 않으면 배포가 "Not authorized to perform sts:AssumeRoleWithWebIdentity"로 실패한다.
 - 비용이 나가는 리소스: EC2 t3.small 2대, RDS db.t4g.micro, 고정 IP·퍼블릭 IP, Route 53 내부 호스팅 영역, CloudFront·S3·ECR 사용량.
 
 ### 2. GitHub 설정 (infra 저장소)

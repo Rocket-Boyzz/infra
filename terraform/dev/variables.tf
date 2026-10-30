@@ -10,10 +10,13 @@ variable "name" {
   default     = "naeil-dev"
 }
 
-variable "github_repository" {
-  description = "배포 워크플로를 실행하는 GitHub 저장소(owner/name). 이 저장소의 Environment dev만 배포 역할을 받는다."
+# Rocket-Boyzz/infra는 OIDC 토큰에 변경 불가능한 식별자(immutable subject)를 쓴다.
+# 저장소 이름 대신 조직·저장소 ID가 들어가서, 이름이 바뀌거나 같은 이름을 다시 만들어도 다른 저장소가 역할을 받지 못한다.
+# 값 확인: gh api repos/Rocket-Boyzz/infra/actions/oidc/customization/sub 의 sub_claim_prefix
+variable "github_oidc_subject_prefix" {
+  description = "배포 워크플로를 실행하는 GitHub 저장소의 OIDC sub 앞부분. 이 저장소의 Environment dev만 배포 역할을 받는다."
   type        = string
-  default     = "Rocket-Boyzz/infra"
+  default     = "repo:Rocket-Boyzz@339529233/infra@1433217883"
 }
 
 variable "create_github_oidc_provider" {

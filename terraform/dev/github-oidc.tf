@@ -38,7 +38,7 @@ data "aws_iam_policy_document" "github_assume" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:environment:dev"]
+      values   = ["${var.github_oidc_subject_prefix}:environment:dev"]
     }
   }
 }
