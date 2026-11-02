@@ -63,6 +63,7 @@ Secrets:
 | `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET` | 네이버 로그인 키. 선택 | backend. `*_CLIENT_ID`는 프론트 빌드에도 넘김 |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | 구글 로그인 키. 선택 | backend. `*_CLIENT_ID`는 프론트 빌드에도 넘김 |
 | `OPENAI_API_KEY` | OpenAI 키. 아직 쓰는 곳이 없으면 비워 둬도 된다 | AI |
+| `LANGSMITH_API_KEY` | LangSmith 키(ADR-019). 선택(비우면 실행 추적을 보내지 않음) | AI |
 | `APP_REPOS_TOKEN` | backend·ai·frontend 저장소 Contents 읽기 권한만 준 fine-grained 토큰(비공개 저장소 checkout용) | 워크플로 |
 
 ```bash
@@ -73,6 +74,19 @@ terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocke
 - 프론트는 `VITE_API_BASE_URL`을 비워서 빌드한다. 앱이 같은 출처의 `/api/v1`을 부르고, CloudFront가 `/api/*`를 backend로 보낸다.
 - backend의 이미지 저장소(`STORAGE_TYPE=s3`, `S3_BUCKET`, `S3_REGION`, `IMAGE_PUBLIC_BASE_URL`)와 소셜 로그인 콜백 주소(`OAUTH_ALLOWED_REDIRECT_URIS`)는 Secrets가 아니다. 워크플로가 위 Variables(`IMAGE_BUCKET`, `AWS_REGION`, `DEV_BASE_URL`)로 채운다.
   - 콜백 주소: `<DEV_BASE_URL>/oauth/callback/kakao`, `.../naver`, `.../google`. 소셜 로그인을 쓰려면 각 제공자 개발자 콘솔에 같은 주소를 등록한다.
+- AI 서버 설정 중 비밀값이 아닌 5개는 `dev` Environment의 Variables에 직접 넣는다(Terraform 출력에는 없다). 모두 선택이고, 비우면 ai 기본값을 쓴다.
+
+  | 이름 | 값 | 비울 때 |
+  |---|---|---|
+  | `INSIGHT_MODEL` | 인사이트 모델(LiteLLM `공급자/모델` 형식) | `openai/gpt-5-mini` |
+  | `LLM_TIMEOUT_SECONDS` | LLM 호출 한 번의 시간 상한(초) | 60 |
+  | `LANGSMITH_TRACING` | `true`면 실행 추적을 보낸다(`LANGSMITH_API_KEY`도 있어야 함) | 보내지 않음 |
+  | `LANGSMITH_PROJECT` | 추적이 쌓일 LangSmith 프로젝트 이름 | default 프로젝트 |
+  | `LANGSMITH_WORKSPACE_ID` | 조직 단위 API 키일 때 워크스페이스 ID. 워크스페이스 전용 키면 비움 | - |
+
+  ```bash
+  gh variable set LANGSMITH_TRACING --env dev --body true -R Rocket-Boyzz/infra
+  ```
 
 마지막으로 저장소 변수(Repository variables) `DEV_DEPLOY_ENABLED`를 `true`로 둔다. 이 값이 없으면 워크플로는 실행되지만 작업을 모두 건너뛴다.
 

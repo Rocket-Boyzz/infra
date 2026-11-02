@@ -146,10 +146,17 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
 
-      # AI 서버 키 목록에 있는 Secrets로만 .env를 만든다(ROC-139). DB 키는 넘기지 않는다.
+      # AI 서버 키 목록에 있는 값으로만 .env를 만든다(ROC-139). DB 키는 넘기지 않는다.
+      # 비밀값은 Secrets, 모델·추적 설정은 Variables에서 읽는다. 비어 있으면 ai 기본값을 쓴다(ROC-177).
       - name: Write .env
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }}
+          INSIGHT_MODEL: ${{ vars.INSIGHT_MODEL }}
+          LLM_TIMEOUT_SECONDS: ${{ vars.LLM_TIMEOUT_SECONDS }}
+          LANGSMITH_TRACING: ${{ vars.LANGSMITH_TRACING }}
+          LANGSMITH_PROJECT: ${{ vars.LANGSMITH_PROJECT }}
+          LANGSMITH_WORKSPACE_ID: ${{ vars.LANGSMITH_WORKSPACE_ID }}
           AI_IMAGE: ${{ vars.ECR_REGISTRY }}/${{ vars.ECR_REPOSITORY_PREFIX }}/ai:${{ env.IMAGE_TAG }}
         run: |
           scripts/write-env.sh env/dev.ai.env.example "$RUNNER_TEMP/ai.env"
