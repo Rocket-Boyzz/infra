@@ -72,3 +72,16 @@ variable "db_username" {
   type        = string
   default     = "naeil_app"
 }
+
+# 도메인은 내도메인.한국(kro.kr)에서 받았고 DNS도 그곳에서 관리한다(Route 53 호스팅 영역 없음).
+variable "site_domain" {
+  description = "홈페이지 주소. CloudFront가 화면(/)과 API(/api/*)를 모두 보낸다. 인증서의 기본 도메인이다."
+  type        = string
+  default     = "naeil-market.kro.kr"
+}
+
+variable "api_domain" {
+  description = "API 전용 주소. 같은 CloudFront에서 /api/*와 /actuator/health만 응답하고 그 밖의 경로는 404다. site_domain의 하위 도메인으로 둔다(DNS 입력 이름 계산에 쓴다)."
+  type        = string
+  default     = "api.naeil-market.kro.kr"
+}

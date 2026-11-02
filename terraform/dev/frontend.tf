@@ -1,8 +1,10 @@
-# 프론트 정적 파일(S3)과 CloudFront. 브라우저는 CloudFront 주소 하나만 쓴다.
+# 프론트 정적 파일(S3)과 CloudFront. 브라우저는 CloudFront 주소 하나로 화면과 API를 함께 부른다.
 #   /api/*, /actuator/health → backend EC2(8080)
 #   /product-images/*        → 상품 이미지 S3 (images.tf)
 #   그 밖의 경로            → S3 정적 파일 (확장자 없는 경로는 index.html)
-# Route 53 도메인은 아직 없어 CloudFront 기본 도메인을 쓴다.
+# 주소(인증서는 domain.tf, DNS는 내도메인.한국):
+#   site_domain → 위 경로 모두. CloudFront 기본 도메인(*.cloudfront.net)도 같은 동작으로 계속 쓸 수 있다.
+#   api_domain  → /api/*, /actuator/health만. 그 밖의 경로는 spa-rewrite.js가 404를 돌려준다.
 
 resource "aws_s3_bucket" "frontend" {
   bucket_prefix = "${var.name}-frontend-"
@@ -28,7 +30,9 @@ resource "aws_cloudfront_function" "spa_rewrite" {
   name    = "${var.name}-spa-rewrite"
   runtime = "cloudfront-js-2.0"
   publish = true
-  code    = file("${path.module}/spa-rewrite.js")
+  code = templatefile("${path.module}/spa-rewrite.js", {
+    api_domain = lower(var.api_domain)
+  })
 }
 
 data "aws_cloudfront_cache_policy" "optimized" {
@@ -48,6 +52,7 @@ resource "aws_cloudfront_distribution" "this" {
   comment             = var.name
   default_root_object = "index.html"
   price_class         = "PriceClass_200"
+  aliases             = [var.site_domain, var.api_domain]
 
   origin {
     origin_id                = "frontend"
@@ -100,6 +105,7 @@ resource "aws_cloudfront_distribution" "this" {
   }
 
   # 이미지 키에 매번 새 이미지 ID가 들어가 같은 주소의 내용이 바뀌지 않으므로 오래 캐시한다.
+  # api_domain에서는 이미지도 내보내지 않도록 같은 함수를 연결한다(이미지 키는 확장자가 있어 경로는 바뀌지 않는다).
   ordered_cache_behavior {
     path_pattern           = "/product-images/*"
     target_origin_id       = "images"
@@ -108,6 +114,11 @@ resource "aws_cloudfront_distribution" "this" {
     cached_methods         = ["GET", "HEAD"]
     cache_policy_id        = data.aws_cloudfront_cache_policy.optimized.id
     compress               = true
+
+    function_association {
+      event_type   = "viewer-request"
+      function_arn = aws_cloudfront_function.spa_rewrite.arn
+    }
   }
 
   ordered_cache_behavior {
@@ -126,8 +137,12 @@ resource "aws_cloudfront_distribution" "this" {
     }
   }
 
+  # 발급이 끝난 인증서만 연결되도록 검증 리소스의 ARN을 쓴다.
+  # SNI 방식이라 추가 요금이 없다. 기본 *.cloudfront.net 주소는 CloudFront 기본 인증서로 계속 응답한다.
   viewer_certificate {
-    cloudfront_default_certificate = true
+    acm_certificate_arn      = aws_acm_certificate_validation.cloudfront.certificate_arn
+    ssl_support_method       = "sni-only"
+    minimum_protocol_version = "TLSv1.2_2021"
   }
 }
 

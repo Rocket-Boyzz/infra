@@ -1,9 +1,46 @@
 output "base_url" {
-  description = "dev 환경 주소(CloudFront)"
-  value       = "https://${aws_cloudfront_distribution.this.domain_name}"
+  description = "dev 홈페이지 주소(site_domain). 화면과 API(/api/v1)를 함께 보낸다."
+  value       = "https://${var.site_domain}"
+}
+
+output "api_base_url" {
+  description = "dev API 전용 주소(api_domain). /api/*와 /actuator/health만 응답한다."
+  value       = "https://${var.api_domain}"
+}
+
+output "cloudfront_domain" {
+  description = "CloudFront 기본 도메인. https://<값> 으로도 화면·API에 접속할 수 있고, 내도메인.한국 접속 주소 CNAME의 값이다."
+  value       = aws_cloudfront_distribution.this.domain_name
+}
+
+# 내도메인.한국 관리 화면에 넣을 레코드. 입력칸 오른쪽에 ".<site_domain>"이 이미 붙어 있어 input_name만 넣는다.
+# certificate_validation 값은 인증서를 만든 뒤에 정해진다(docs/deploy-dev.md "도메인 연결").
+output "dns_records" {
+  description = "내도메인.한국에 넣을 CNAME: 인증서 검증용(도메인별)과 접속 주소용(CloudFront로)"
+  value = {
+    certificate_validation = [
+      for dvo in aws_acm_certificate.cloudfront.domain_validation_options : {
+        domain     = dvo.domain_name
+        type       = dvo.resource_record_type
+        name       = dvo.resource_record_name
+        input_name = trimsuffix(trimsuffix(dvo.resource_record_name, "."), ".${var.site_domain}")
+        value      = dvo.resource_record_value
+      }
+    ]
+    site_access = [
+      for domain in [var.site_domain, var.api_domain] : {
+        domain     = domain
+        type       = "CNAME"
+        name       = domain
+        input_name = domain == var.site_domain ? "(루트, 이름 비움)" : trimsuffix(domain, ".${var.site_domain}")
+        value      = aws_cloudfront_distribution.this.domain_name
+      }
+    ]
+  }
 }
 
 # GitHub 저장소 Settings > Environments > dev 의 Variables에 그대로 넣는다.
+# DEV_BASE_URL은 OAuth 허용 콜백 주소·이미지 공개 주소·Smoke Test 주소에 쓰인다. 홈페이지 주소(site_domain)로 둔다.
 output "github_environment_variables" {
   description = "Environment dev 변수"
   value = {
@@ -18,7 +55,7 @@ output "github_environment_variables" {
     BACKEND_INSTANCE_ID        = aws_instance.server["backend"].id
     AI_INSTANCE_ID             = aws_instance.server["ai"].id
     AI_INTERNAL_URL            = "http://${aws_route53_record.ai.fqdn}:8000"
-    DEV_BASE_URL               = "https://${aws_cloudfront_distribution.this.domain_name}"
+    DEV_BASE_URL               = "https://${var.site_domain}"
   }
 }
 

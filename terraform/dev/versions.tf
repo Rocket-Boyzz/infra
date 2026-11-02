@@ -16,14 +16,30 @@ terraform {
   # 팀이 함께 적용하게 되면 S3 backend로 옮긴다.
 }
 
+# 두 provider가 같은 공통 태그를 쓰도록 한곳에 둔다.
+locals {
+  default_tags = {
+    Project     = "naeil-market"
+    Environment = "dev"
+    ManagedBy   = "terraform"
+  }
+}
+
 provider "aws" {
   region = var.region
 
   default_tags {
-    tags = {
-      Project     = "naeil-market"
-      Environment = "dev"
-      ManagedBy   = "terraform"
-    }
+    tags = local.default_tags
+  }
+}
+
+# CloudFront에 붙이는 인증서는 us-east-1 ACM에만 만들 수 있다(domain.tf).
+# 다른 리소스는 모두 위 기본 provider(var.region)를 쓴다.
+provider "aws" {
+  alias  = "us_east_1"
+  region = "us-east-1"
+
+  default_tags {
+    tags = local.default_tags
   }
 }
