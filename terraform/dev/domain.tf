@@ -17,7 +17,8 @@ resource "aws_acm_certificate" "cloudfront" {
 }
 
 # 인증서가 발급(ISSUED)될 때까지 기다리는 리소스. 실제 AWS 리소스는 만들지 않는다.
-# 검증 CNAME은 사용자가 내도메인.한국에 직접 넣어야 끝난다. 넣기 전에 전체 apply를 하면 여기서 오래 기다리다 시간 초과로 실패한다.
+# 검증 CNAME은 사용자가 내도메인.한국에 직접 넣어야 끝난다. 넣기 전에 전체 apply를 하면 여기서 약 75분(기본 시간 초과) 기다리다 실패한다.
+# 실패해도 인증서는 state에 남으므로, CNAME을 넣고 다시 apply하면 된다.
 resource "aws_acm_certificate_validation" "cloudfront" {
   provider = aws.us_east_1
 

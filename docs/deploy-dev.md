@@ -36,7 +36,7 @@ terraform apply
 ```
 
 - AWS 계정에 GitHub OIDC 공급자가 이미 있으면 `terraform apply -var create_github_oidc_provider=false`로 실행한다.
-- CloudFront 도메인 인증서는 검증 CNAME을 내도메인.한국에 넣어야 발급된다. 넣기 전에 전체 `terraform apply`를 하면 발급을 기다리다 실패하므로, 처음 만들 때도 [3. 도메인 연결](#3-도메인-연결-내도메인한국) 순서로 인증서를 먼저 만든다.
+- CloudFront 도메인 인증서는 검증 CNAME을 내도메인.한국에 넣어야 발급된다. 넣기 전에 전체 `terraform apply`를 하면 발급을 약 75분 기다리다 실패하므로(인증서는 남고 검증만 실패. CNAME을 넣고 다시 apply하면 된다), 처음 만들 때도 [3. 도메인 연결](#3-도메인-연결-내도메인한국) 순서로 인증서를 먼저 만든다.
 - 배포 역할은 OIDC 토큰의 sub가 `<github_oidc_subject_prefix>:environment:dev`일 때만 받는다. infra 저장소는 변경 불가능한 식별자(immutable subject)를 써서 sub가 `repo:Rocket-Boyzz@<조직 ID>/infra@<저장소 ID>:...` 형식이다. 값은 `gh api repos/Rocket-Boyzz/infra/actions/oidc/customization/sub`의 `sub_claim_prefix`로 확인한다. 맞지 않으면 배포가 "Not authorized to perform sts:AssumeRoleWithWebIdentity"로 실패한다.
 - 비용이 나가는 리소스: EC2 t3.small 2대, RDS db.t4g.micro, 고정 IP·퍼블릭 IP, Route 53 내부 호스팅 영역, CloudFront·S3·ECR 사용량.
 
@@ -91,6 +91,7 @@ terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocke
 
 순서(`terraform/dev`에서 실행):
 
+0. 시작 전에 내도메인.한국 **도메인 관리 > 도메인 > 고급설정(DNS) > 별칭(CNAME)** 에서 이름 칸을 비우면 루트(`naeil-market.kro.kr` 자체)에 CNAME을 넣을 수 있는지 확인한다. 루트 CNAME을 못 넣으면 홈페이지 주소를 하위 도메인으로 바꿔야 하고(`site_domain` 변수), 그러면 인증서를 다시 만들어야 하므로 1단계 전에 확인한다. CloudFront는 고정 IP가 없어 A 레코드로는 대신할 수 없다.
 1. 인증서만 먼저 만든다. 검증을 기다리지 않아 바로 끝난다.
    ```bash
    terraform apply -target=aws_acm_certificate.cloudfront
@@ -105,7 +106,7 @@ terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocke
    - 이름: `resource_record_name`에서 `.naeil-market.kro.kr.`을 뺀 앞부분. `naeil-market.kro.kr`용은 `_xxxx`, `api.naeil-market.kro.kr`용은 `_xxxx.api` 형식이다.
    - 값: `resource_record_value`(`_xxxx.xxxx.acm-validations.aws.`). 끝의 `.`을 입력칸이 받지 않으면 빼고 넣은 뒤, 아래 조회로 값이 그대로 나오는지 확인한다.
    - 조회: `nslookup -type=CNAME _xxxx.naeil-market.kro.kr`
-   - 발급(상태 `ISSUED`)까지 보통 수 분~30분 걸린다. ACM 콘솔이나 `aws acm describe-certificate ... --query Certificate.Status`로 확인한다. 72시간 안에 검증되지 않으면 인증서가 실패 상태가 되어 다시 만들어야 한다.
+   - 발급(상태 `ISSUED`)까지 보통 수 분~30분 걸린다. ACM 콘솔이나 `aws acm describe-certificate ... --query Certificate.Status`로 확인한다. 72시간 안에 검증되지 않으면 인증서가 실패 상태가 되어 다시 만들어야 한다(`terraform apply -replace=aws_acm_certificate.cloudfront`, 검증 CNAME 값이 바뀌므로 다시 넣는다).
 4. 발급되면 전체를 적용한다. 인증서 검증 대기, CloudFront 대체 도메인·인증서 연결, CloudFront 함수 수정이 반영된다. CloudFront 배포 반영에 수 분이 걸린다.
    ```bash
    terraform plan    # 인증서 검증 추가, CloudFront·함수는 수정(~)이어야 한다. 교체(-/+)가 있으면 멈추고 확인한다
@@ -119,13 +120,14 @@ terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocke
    | (비움 또는 루트 표시) | `naeil-market.kro.kr` | CloudFront 기본 도메인 |
    | `api` | `api.naeil-market.kro.kr` | CloudFront 기본 도메인 |
 
-   - **확인 필요:** 내도메인.한국에서 루트(`naeil-market.kro.kr` 자체)에 CNAME을 넣을 수 있는지 아직 확인하지 않았다. 넣을 수 없으면 홈페이지 주소를 하위 도메인으로 바꿔야 하므로(`site_domain` 변수와 인증서가 바뀜) 팀에 알리고 정한다.
+   - 루트 줄은 이름 칸을 비우고 넣는다(0단계에서 확인한 방식).
 6. GitHub **Settings > Environments > `dev`** 의 변수 `DEV_BASE_URL`을 `terraform output github_environment_variables`의 값(`https://naeil-market.kro.kr`)으로 바꾼다.
    ```bash
    gh variable set DEV_BASE_URL --env dev --body "$(terraform output -raw base_url)" -R Rocket-Boyzz/infra
    ```
    - `DEV_BASE_URL`은 backend의 소셜 로그인 허용 콜백 주소(`OAUTH_ALLOWED_REDIRECT_URIS`), 이미지 공개 주소(`IMAGE_PUBLIC_BASE_URL`), Smoke Test 주소에 쓰인다.
    - 바꾸면 허용 콜백 주소가 새 주소(`https://naeil-market.kro.kr/oauth/callback/*`)만 남는다. 기존 CloudFront 기본 도메인으로도 화면은 열리지만, 소셜 로그인 콜백은 새 주소 기준이라 그 주소에서는 소셜 로그인이 되지 않는다.
+   - backend는 이미지 주소를 DB에 저장하지 않고 응답할 때 `IMAGE_PUBLIC_BASE_URL`로 만든다. 다시 배포하면 이미지 주소도 `https://naeil-market.kro.kr/product-images/...`로 바뀐다(DB 변경 없음).
    - 접속 주소 CNAME(5단계)이 퍼지기 전에 바꾸면 Smoke Test가 실패한다.
 7. 카카오·네이버·구글 개발자 콘솔에 콜백 주소를 등록한다: `https://naeil-market.kro.kr/oauth/callback/kakao`, `.../naver`, `.../google`.
 8. 다시 배포하고 확인한다. backend `.env`는 배포할 때 만들어지므로 backend를 다시 배포해야 새 `DEV_BASE_URL`이 반영된다(Actions > **Deploy dev** > Run workflow, `all` 또는 `backend`).
