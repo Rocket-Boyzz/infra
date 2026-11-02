@@ -30,9 +30,11 @@ resource "aws_cloudfront_function" "spa_rewrite" {
   name    = "${var.name}-spa-rewrite"
   runtime = "cloudfront-js-2.0"
   publish = true
-  code = templatefile("${path.module}/spa-rewrite.js", {
+  # Windows에서 git이 줄바꿈을 CRLF로 바꿔 받아도 같은 코드가 올라가게 LF로 맞춘다.
+  # 줄바꿈만 달라도 함수 수정으로 잡혀 불필요한 게시가 일어나기 때문이다.
+  code = replace(templatefile("${path.module}/spa-rewrite.js", {
     api_domain = lower(var.api_domain)
-  })
+  }), "\r\n", "\n")
 }
 
 data "aws_cloudfront_cache_policy" "optimized" {
