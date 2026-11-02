@@ -113,6 +113,12 @@ terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocke
    terraform apply
    terraform output dns_records
    ```
+   - CloudFront 함수 수정이 `412 PreconditionFailed`로 실패하면, 새 코드는 함수의 DEVELOPMENT 단계에 올라갔고 게시(LIVE 반영)만 안 된 상태다. 이때 다시 plan을 돌려도 함수 변경이 나오지 않으므로(DEVELOPMENT 코드만 비교), 직접 게시한 뒤 다시 apply한다(2026-11-02 실제로 겪음).
+     ```bash
+     aws cloudfront describe-function --name naeil-dev-spa-rewrite --stage DEVELOPMENT --query ETag --output text
+     aws cloudfront publish-function --name naeil-dev-spa-rewrite --if-match <위 ETag>
+     terraform apply
+     ```
 5. 내도메인.한국에 접속 주소 CNAME 2개를 넣는다. 값은 `terraform output -raw cloudfront_domain`(`dxxxx.cloudfront.net`)이다.
 
    | 이름 입력 | 주소 | 값 |
