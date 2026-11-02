@@ -15,7 +15,7 @@
 | 서버 | backend EC2, AI EC2 각 1대(t3.small, Amazon Linux 2023, Docker). SSH 없이 SSM으로 접속·배포 | `terraform/dev/ec2.tf` |
 | 서버 간 연결 | backend → `ai.naeil-dev.internal`(VPC 내부 DNS). AI 8000은 backend 보안 그룹에서만 받음 | `terraform/dev/ec2.tf`, `network.tf` |
 | DB | RDS PostgreSQL 17(db.t4g.micro). backend 서버만 접속. Multi-AZ 없음 | `terraform/dev/rds.tf` |
-| 프론트 | S3 + CloudFront(기본 도메인) | `terraform/dev/frontend.tf` |
+| 프론트 | S3 + CloudFront. 주소는 `naeil-market.kro.kr`(화면·API), `api.naeil-market.kro.kr`(API만), CloudFront 기본 도메인 | `terraform/dev/frontend.tf`, `domain.tf` |
 | 상품 이미지 | S3(비공개). backend가 서버 IAM 역할로 올리고 지우며, 브라우저는 CloudFront `/product-images/*`로 받음 | `terraform/dev/images.tf` |
 | 이미지·배포 파일 | ECR(`naeil-dev/backend`, `naeil-dev/ai`), 배포용 S3 | `terraform/dev/deploy.tf` |
 | GitHub 권한 | OIDC 역할. 이 저장소 Environment `dev`에서만 받음 | `terraform/dev/github-oidc.tf` |
@@ -36,6 +36,7 @@ terraform apply
 ```
 
 - AWS 계정에 GitHub OIDC 공급자가 이미 있으면 `terraform apply -var create_github_oidc_provider=false`로 실행한다.
+- CloudFront 도메인 인증서는 검증 CNAME을 내도메인.한국에 넣어야 발급된다. 넣기 전에 전체 `terraform apply`를 하면 발급을 기다리다 실패하므로, 처음 만들 때도 [3. 도메인 연결](#3-도메인-연결-내도메인한국) 순서로 인증서를 먼저 만든다.
 - 배포 역할은 OIDC 토큰의 sub가 `<github_oidc_subject_prefix>:environment:dev`일 때만 받는다. infra 저장소는 변경 불가능한 식별자(immutable subject)를 써서 sub가 `repo:Rocket-Boyzz@<조직 ID>/infra@<저장소 ID>:...` 형식이다. 값은 `gh api repos/Rocket-Boyzz/infra/actions/oidc/customization/sub`의 `sub_claim_prefix`로 확인한다. 맞지 않으면 배포가 "Not authorized to perform sts:AssumeRoleWithWebIdentity"로 실패한다.
 - 비용이 나가는 리소스: EC2 t3.small 2대, RDS db.t4g.micro, 고정 IP·퍼블릭 IP, Route 53 내부 호스팅 영역, CloudFront·S3·ECR 사용량.
 
@@ -74,6 +75,65 @@ terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocke
   - 콜백 주소: `<DEV_BASE_URL>/oauth/callback/kakao`, `.../naver`, `.../google`. 소셜 로그인을 쓰려면 각 제공자 개발자 콘솔에 같은 주소를 등록한다.
 
 마지막으로 저장소 변수(Repository variables) `DEV_DEPLOY_ENABLED`를 `true`로 둔다. 이 값이 없으면 워크플로는 실행되지만 작업을 모두 건너뛴다.
+
+### 3. 도메인 연결 (내도메인.한국)
+같은 CloudFront에 주소 두 개를 붙인다. 기존 CloudFront 기본 도메인(`https://<cloudfront_domain 출력>`)도 지금처럼 계속 동작한다.
+
+| 주소 | 응답 |
+|---|---|
+| `https://naeil-market.kro.kr` (`site_domain`) | 화면(`/`)과 API(`/api/v1`) 모두. 화면은 같은 출처의 `/api/v1`을 부른다 |
+| `https://api.naeil-market.kro.kr` (`api_domain`) | `/api/*`, `/actuator/health`만. 그 밖의 경로(화면 `/`, `/product-images/*` 포함)는 404 |
+
+- 도메인은 내도메인.한국(kro.kr, 무료)에서 받았고 DNS도 그곳에서 관리한다. Route 53 호스팅 영역은 쓰지 않아 Terraform이 DNS 레코드를 만들지 않는다. 레코드는 사람이 내도메인.한국 관리 화면에 넣는다.
+- CloudFront 인증서는 us-east-1(버지니아 북부) ACM에만 만들 수 있어 인증서만 us-east-1에 둔다(`terraform/dev/domain.tf`). 나머지 리소스는 서울 리전 그대로다. ACM 공인 인증서와 SNI 방식 연결은 추가 요금이 없다.
+- 내도메인.한국 입력칸은 오른쪽에 `.naeil-market.kro.kr`이 이미 붙어 있다. 이름에는 그 앞부분만 넣는다(예: `_abc123`, `_def456.api`, `api`).
+- `api.naeil-market.kro.kr`의 404는 CloudFront 함수(`terraform/dev/spa-rewrite.js`)가 Host 헤더를 보고 돌려준다.
+
+순서(`terraform/dev`에서 실행):
+
+1. 인증서만 먼저 만든다. 검증을 기다리지 않아 바로 끝난다.
+   ```bash
+   terraform apply -target=aws_acm_certificate.cloudfront
+   ```
+2. 검증 레코드(CNAME 2개: `naeil-market.kro.kr`용, `api.naeil-market.kro.kr`용)를 확인한다. `-target` apply 뒤에는 출력이 갱신되지 않을 수 있어 state를 본다.
+   ```bash
+   terraform state show aws_acm_certificate.cloudfront   # domain_validation_options의 resource_record_name·resource_record_value
+   ```
+   - 또는 `aws acm describe-certificate --region us-east-1 --certificate-arn <위 state의 arn> --query 'Certificate.DomainValidationOptions[].ResourceRecord'`
+   - 또는 AWS 콘솔 > Certificate Manager(리전: 버지니아 북부) > 인증서 > 도메인
+3. 내도메인.한국 관리 화면에 검증 CNAME 2개를 넣는다.
+   - 이름: `resource_record_name`에서 `.naeil-market.kro.kr.`을 뺀 앞부분. `naeil-market.kro.kr`용은 `_xxxx`, `api.naeil-market.kro.kr`용은 `_xxxx.api` 형식이다.
+   - 값: `resource_record_value`(`_xxxx.xxxx.acm-validations.aws.`). 끝의 `.`을 입력칸이 받지 않으면 빼고 넣은 뒤, 아래 조회로 값이 그대로 나오는지 확인한다.
+   - 조회: `nslookup -type=CNAME _xxxx.naeil-market.kro.kr`
+   - 발급(상태 `ISSUED`)까지 보통 수 분~30분 걸린다. ACM 콘솔이나 `aws acm describe-certificate ... --query Certificate.Status`로 확인한다. 72시간 안에 검증되지 않으면 인증서가 실패 상태가 되어 다시 만들어야 한다.
+4. 발급되면 전체를 적용한다. 인증서 검증 대기, CloudFront 대체 도메인·인증서 연결, CloudFront 함수 수정이 반영된다. CloudFront 배포 반영에 수 분이 걸린다.
+   ```bash
+   terraform plan    # 인증서 검증 추가, CloudFront·함수는 수정(~)이어야 한다. 교체(-/+)가 있으면 멈추고 확인한다
+   terraform apply
+   terraform output dns_records
+   ```
+5. 내도메인.한국에 접속 주소 CNAME 2개를 넣는다. 값은 `terraform output -raw cloudfront_domain`(`dxxxx.cloudfront.net`)이다.
+
+   | 이름 입력 | 주소 | 값 |
+   |---|---|---|
+   | (비움 또는 루트 표시) | `naeil-market.kro.kr` | CloudFront 기본 도메인 |
+   | `api` | `api.naeil-market.kro.kr` | CloudFront 기본 도메인 |
+
+   - **확인 필요:** 내도메인.한국에서 루트(`naeil-market.kro.kr` 자체)에 CNAME을 넣을 수 있는지 아직 확인하지 않았다. 넣을 수 없으면 홈페이지 주소를 하위 도메인으로 바꿔야 하므로(`site_domain` 변수와 인증서가 바뀜) 팀에 알리고 정한다.
+6. GitHub **Settings > Environments > `dev`** 의 변수 `DEV_BASE_URL`을 `terraform output github_environment_variables`의 값(`https://naeil-market.kro.kr`)으로 바꾼다.
+   ```bash
+   gh variable set DEV_BASE_URL --env dev --body "$(terraform output -raw base_url)" -R Rocket-Boyzz/infra
+   ```
+   - `DEV_BASE_URL`은 backend의 소셜 로그인 허용 콜백 주소(`OAUTH_ALLOWED_REDIRECT_URIS`), 이미지 공개 주소(`IMAGE_PUBLIC_BASE_URL`), Smoke Test 주소에 쓰인다.
+   - 바꾸면 허용 콜백 주소가 새 주소(`https://naeil-market.kro.kr/oauth/callback/*`)만 남는다. 기존 CloudFront 기본 도메인으로도 화면은 열리지만, 소셜 로그인 콜백은 새 주소 기준이라 그 주소에서는 소셜 로그인이 되지 않는다.
+   - 접속 주소 CNAME(5단계)이 퍼지기 전에 바꾸면 Smoke Test가 실패한다.
+7. 카카오·네이버·구글 개발자 콘솔에 콜백 주소를 등록한다: `https://naeil-market.kro.kr/oauth/callback/kakao`, `.../naver`, `.../google`.
+8. 다시 배포하고 확인한다. backend `.env`는 배포할 때 만들어지므로 backend를 다시 배포해야 새 `DEV_BASE_URL`이 반영된다(Actions > **Deploy dev** > Run workflow, `all` 또는 `backend`).
+   ```bash
+   scripts/smoke-dev.sh https://naeil-market.kro.kr
+   curl -s -o /dev/null -w '%{http_code}\n' https://api.naeil-market.kro.kr/                 # 404
+   curl -s -o /dev/null -w '%{http_code}\n' https://api.naeil-market.kro.kr/actuator/health  # 200 (backend가 떠 있을 때)
+   ```
 
 ## 배포하기
 바뀐 서비스만 새로 빌드·배포하고, 나머지 서비스는 떠 있는 그대로 둔다. Smoke Test는 매번 전체 경로를 확인한다.
@@ -151,7 +211,7 @@ jobs:
 ## 아직 하지 않은 것
 - **앱 레포 자동 배포 연결:** 위 `request-dev-deploy.yml`과 `INFRA_DISPATCH_TOKEN`을 각 앱 레포에 아직 넣지 않았다. 그 전까지는 수동 실행으로 배포한다.
 - **AI만 배포할 때 backend → AI 확인:** backend 배포 때만 확인한다. AI만 배포하면 AI 컨테이너 헬스체크만 본다.
-- **도메인(Route 53)·HTTPS 인증서:** 도메인이 없어 CloudFront 기본 도메인을 쓴다. CloudFront → backend EC2 구간은 HTTP다(보안 그룹이 CloudFront 외 접근을 막음).
+- **CloudFront → backend 구간 HTTPS:** 브라우저 → CloudFront는 HTTPS(`naeil-market.kro.kr` 인증서, [3. 도메인 연결](#3-도메인-연결-내도메인한국))지만, CloudFront → backend EC2 구간은 HTTP다(보안 그룹이 CloudFront 외 접근을 막음).
 - **AI 서버 프라이빗 서브넷:** NAT Gateway나 VPC 엔드포인트가 없어 AI EC2도 퍼블릭 서브넷에 두고(이미지 pull용 외부 연결), 들어오는 요청은 보안 그룹으로 backend 서버만 허용한다.
 - **backend가 AI를 부르는 API와 주소 설정:** backend 코드에 아직 AI 호출이 없다. backend가 AI 서버 주소를 읽는 환경변수 이름이 정해지면 `env/dev.backend.env.example`과 `backend.compose.yaml`에 `http://ai.naeil-dev.internal:8000`으로 넣는다. 그 전까지는 backend 컨테이너 네트워크에서 AI를 직접 불러 연결을 확인한다.
 - **소셜 로그인 콜백 화면:** frontend develop에 `/oauth/callback/*` 화면이 아직 없다. 생기면 각 제공자 콘솔에 dev 콜백 주소를 등록한다.

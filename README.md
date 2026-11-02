@@ -32,6 +32,8 @@ scripts/write-env.sh env/dev.backend.env.example .env
 
 CloudFront·S3(프론트) → backend EC2 → AI EC2, RDS PostgreSQL 구성을 Terraform으로 만들고, `Deploy dev` 워크플로로 배포한다. backend와 AI 서버는 서로 다른 EC2에서 실행한다. 앱 레포 develop에 push되면 그 서비스만 배포한다(앱 레포에 요청 워크플로 추가 필요). 설정·배포·확인 방법은 [docs/deploy-dev.md](docs/deploy-dev.md)에 있다.
 
+주소: 홈페이지 `https://naeil-market.kro.kr`(화면·API), API 전용 `https://api.naeil-market.kro.kr`(`/api/*`, `/actuator/health`만). 도메인은 내도메인.한국에서 관리한다. 연결 방법은 [도메인 연결](docs/deploy-dev.md#3-도메인-연결-내도메인한국).
+
 | 폴더 | 내용 |
 |---|---|
 | `terraform/dev/` | AWS dev 환경 |
