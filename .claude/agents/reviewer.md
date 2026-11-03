@@ -6,7 +6,7 @@ skills:
   - git-convention
   - infra-convention
 tools: Read, Grep, Glob, Bash
-model: opus
+model: claude-sonnet-5-5
 effort: high
 ---
 

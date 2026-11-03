@@ -5,7 +5,7 @@ skills:
   - git-convention
   - code-convention
   - infra-convention
-model: opus
+model: claude-sonnet-5-5
 effort: high
 ---
 
