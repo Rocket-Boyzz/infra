@@ -148,10 +148,12 @@ jobs:
 
       # AI 서버 키 목록에 있는 값으로만 .env를 만든다(ROC-139). DB 키는 넘기지 않는다.
       # 비밀값은 Secrets, 모델·추적 설정은 Variables에서 읽는다. 비어 있으면 ai 기본값을 쓴다(ROC-177).
+      # AI_SERVICE_TOKEN은 backend와 같은 Secret이다. 아직 AI 서버가 읽지 않는다(ROC-185).
       - name: Write .env
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }}
+          AI_SERVICE_TOKEN: ${{ secrets.AI_SERVICE_TOKEN }}
           INSIGHT_MODEL: ${{ vars.INSIGHT_MODEL }}
           LLM_TIMEOUT_SECONDS: ${{ vars.LLM_TIMEOUT_SECONDS }}
           LANGSMITH_TRACING: ${{ vars.LANGSMITH_TRACING }}
@@ -197,7 +199,7 @@ jobs:
           aws-region: ${{ vars.AWS_REGION }}
 
       # backend 키 목록에 있는 값으로만 .env를 만든다(ROC-139).
-      # 이미지 저장소·콜백 주소는 비밀값이 아니라 Terraform 출력(Environment 변수)으로 채운다.
+      # 이미지 저장소·콜백 주소·AI 서버 주소는 비밀값이 아니라 Terraform 출력(Environment 변수)으로 채운다.
       - name: Write .env
         env:
           DB_URL: ${{ secrets.DB_URL }}
@@ -215,6 +217,8 @@ jobs:
           IMAGE_PUBLIC_BASE_URL: ${{ vars.DEV_BASE_URL }}
           S3_BUCKET: ${{ vars.IMAGE_BUCKET }}
           S3_REGION: ${{ vars.AWS_REGION }}
+          AI_BASE_URL: ${{ vars.AI_INTERNAL_URL }}
+          AI_SERVICE_TOKEN: ${{ secrets.AI_SERVICE_TOKEN }}
           BACKEND_IMAGE: ${{ vars.ECR_REGISTRY }}/${{ vars.ECR_REPOSITORY_PREFIX }}/backend:${{ env.IMAGE_TAG }}
         run: |
           scripts/write-env.sh env/dev.backend.env.example "$RUNNER_TEMP/backend.env"
