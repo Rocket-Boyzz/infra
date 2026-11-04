@@ -14,6 +14,8 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       INSIGHT_MODEL: ${INSIGHT_MODEL:-}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-}
+      # backend가 보내는 서비스 토큰. 아직 ai 서버가 읽지 않는다(검증은 ai가 넣을 때 시작).
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-}
       LANGSMITH_TRACING: ${LANGSMITH_TRACING:-}
       LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
       LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-}

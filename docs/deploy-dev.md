@@ -64,6 +64,7 @@ Secrets:
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | 구글 로그인 키. 선택 | backend. `*_CLIENT_ID`는 프론트 빌드에도 넘김 |
 | `OPENAI_API_KEY` | OpenAI 키. 아직 쓰는 곳이 없으면 비워 둬도 된다 | AI |
 | `LANGSMITH_API_KEY` | LangSmith 키(ADR-019). 선택(비우면 실행 추적을 보내지 않음) | AI |
+| `AI_SERVICE_TOKEN` | backend → AI 서버 서비스 토큰(공통 ADR-034). 두 서버에 같은 값을 넣는다. `openssl rand -base64 48` 결과. 선택: 비우면 backend가 Authorization 헤더 없이 부른다. AI 서버는 아직 이 값을 검증하지 않는다 | backend, AI |
 | `APP_REPOS_TOKEN` | backend·ai·frontend 저장소 Contents 읽기 권한만 준 fine-grained 토큰(비공개 저장소 checkout용) | 워크플로 |
 
 ```bash
@@ -72,7 +73,7 @@ terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocke
 
 - 소셜 로그인 클라이언트 ID는 프론트 빌드(`VITE_OAUTH_*_CLIENT_ID`)에도 같은 값으로 들어간다. 브라우저에 공개되는 값이고, Client Secret은 프론트에 넘기지 않는다.
 - 프론트는 `VITE_API_BASE_URL`을 비워서 빌드한다. 앱이 같은 출처의 `/api/v1`을 부르고, CloudFront가 `/api/*`를 backend로 보낸다.
-- backend의 이미지 저장소(`STORAGE_TYPE=s3`, `S3_BUCKET`, `S3_REGION`, `IMAGE_PUBLIC_BASE_URL`)와 소셜 로그인 콜백 주소(`OAUTH_ALLOWED_REDIRECT_URIS`)는 Secrets가 아니다. 워크플로가 위 Variables(`IMAGE_BUCKET`, `AWS_REGION`, `DEV_BASE_URL`)로 채운다.
+- backend의 이미지 저장소(`STORAGE_TYPE=s3`, `S3_BUCKET`, `S3_REGION`, `IMAGE_PUBLIC_BASE_URL`)와 소셜 로그인 콜백 주소(`OAUTH_ALLOWED_REDIRECT_URIS`), AI 서버 주소(`AI_BASE_URL`)는 Secrets가 아니다. 워크플로가 위 Variables(`IMAGE_BUCKET`, `AWS_REGION`, `DEV_BASE_URL`, `AI_INTERNAL_URL`)로 채운다.
   - 콜백 주소: `<DEV_BASE_URL>/oauth/callback/kakao`, `.../naver`, `.../google`. 소셜 로그인을 쓰려면 각 제공자 개발자 콘솔에 같은 주소를 등록한다.
 - AI 서버 설정 중 비밀값이 아닌 5개는 `dev` Environment의 Variables에 직접 넣는다(Terraform 출력에는 없다). 모두 선택이고, 비우면 ai 기본값을 쓴다.
 
@@ -235,7 +236,8 @@ jobs:
 - **AI만 배포할 때 backend → AI 확인:** backend 배포 때만 확인한다. AI만 배포하면 AI 컨테이너 헬스체크만 본다.
 - **CloudFront → backend 구간 HTTPS:** 브라우저 → CloudFront는 HTTPS(`naeil-market.kro.kr` 인증서, [3. 도메인 연결](#3-도메인-연결-내도메인한국))지만, CloudFront → backend EC2 구간은 HTTP다(보안 그룹이 CloudFront 외 접근을 막음).
 - **AI 서버 프라이빗 서브넷:** NAT Gateway나 VPC 엔드포인트가 없어 AI EC2도 퍼블릭 서브넷에 두고(이미지 pull용 외부 연결), 들어오는 요청은 보안 그룹으로 backend 서버만 허용한다.
-- **backend가 AI를 부르는 API와 주소 설정:** backend 코드에 아직 AI 호출이 없다. backend가 AI 서버 주소를 읽는 환경변수 이름이 정해지면 `env/dev.backend.env.example`과 `backend.compose.yaml`에 `http://ai.naeil-dev.internal:8000`으로 넣는다. 그 전까지는 backend 컨테이너 네트워크에서 AI를 직접 불러 연결을 확인한다.
+- **backend가 AI를 부르는 API:** AI 서버 주소(`AI_BASE_URL`, Variable `AI_INTERNAL_URL`)와 서비스 토큰(`AI_SERVICE_TOKEN`)은 backend에 넣었다(ROC-185). 실제로 AI를 부르는 기능은 ROC-186이 배포될 때부터 동작한다. 그 전에는 backend 컨테이너 네트워크에서 AI를 직접 불러 연결을 확인한다.
+- **AI 서버의 서비스 토큰 검증:** `AI_SERVICE_TOKEN`을 AI 서버 `.env`에도 넣지만 ai 서버는 아직 읽지 않는다(ai 레포 `.env.example`에 없고 검증 코드도 없음, ai 쪽 Task 없음). ai가 검증을 넣을 때 같은 이름과 Bearer 형식을 쓰기로 했다(공통 ADR-045).
 - **소셜 로그인 콜백 화면:** frontend develop에 `/oauth/callback/*` 화면이 아직 없다. 생기면 각 제공자 콘솔에 dev 콜백 주소를 등록한다.
 - **backend의 네이버 트렌드 API 키:** 공통 ADR-025가 2026-10-30에 "backend가 호출"로 바뀌었다. backend 레포에 키 이름이 정해지면 `env/dev.backend.env.example`, `backend.compose.yaml`, 워크플로, 위 Secrets 표에 추가한다.
 - **Terraform 상태 공유:** 로컬 상태 파일. 여러 명이 적용하게 되면 S3 backend로 옮긴다.
