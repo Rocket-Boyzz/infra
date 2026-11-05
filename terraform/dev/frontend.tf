@@ -1,5 +1,5 @@
 # 프론트 정적 파일(S3)과 CloudFront. 브라우저는 CloudFront 주소 하나로 화면과 API를 함께 부른다.
-#   /api/*, /actuator/health → backend EC2(8080)
+#   /api/*, /actuator/health → backend EC2(8080, nginx가 원본 비밀 헤더 X-Origin-Verify를 확인한 뒤 backend로 전달)
 #   /product-images/*        → 상품 이미지 S3 (images.tf)
 #   그 밖의 경로            → S3 정적 파일 (확장자 없는 경로는 index.html)
 # 주소(인증서는 domain.tf, DNS는 내도메인.한국):
@@ -49,6 +49,13 @@ data "aws_cloudfront_origin_request_policy" "all_viewer_except_host" {
   name = "Managed-AllViewerExceptHostHeader"
 }
 
+# backend 원본에 붙이는 비밀 헤더 값. tfstate에 남는다(DB 비밀번호와 같은 파일).
+# 값은 terraform output -raw origin_verify_secret으로 꺼내 GitHub Secret ORIGIN_VERIFY_SECRET에 넣는다.
+resource "random_password" "origin_verify" {
+  length  = 48
+  special = false
+}
+
 resource "aws_cloudfront_distribution" "this" {
   enabled             = true
   comment             = var.name
@@ -68,10 +75,17 @@ resource "aws_cloudfront_distribution" "this" {
     origin_access_control_id = aws_cloudfront_origin_access_control.images.id
   }
 
-  # CloudFront → EC2 구간은 dev에서는 HTTP다. 보안 그룹이 CloudFront 외 접근을 막는다.
+  # CloudFront → EC2 구간은 dev에서는 HTTP다. 보안 그룹은 8080을 CloudFront 접두사 목록에만 여는데,
+  # 이 목록은 다른 사람의 CloudFront 배포도 포함한다. 그래서 비밀 헤더를 붙이고 backend 서버의 nginx가
+  # 값이 맞을 때만 backend로 넘긴다(공통 ADR-054). 사용자가 같은 이름의 헤더를 보내도 CloudFront가 이 값으로 덮어쓴다.
   origin {
     origin_id   = "backend"
     domain_name = aws_eip.backend.public_dns
+
+    custom_header {
+      name  = "X-Origin-Verify"
+      value = random_password.origin_verify.result
+    }
 
     custom_origin_config {
       http_port              = 8080

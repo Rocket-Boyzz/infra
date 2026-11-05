@@ -62,7 +62,8 @@ resource "aws_route_table_association" "public" {
 }
 
 # 서버 보안 그룹. SSH는 열지 않고 SSM으로 접속한다.
-#   backend: CloudFront에서 오는 8080만 받는다.
+#   backend: CloudFront 접두사 목록에서 오는 8080만 받는다. 이 목록은 다른 사람의 CloudFront도 포함하므로
+#            누가 보냈는지는 nginx가 원본 비밀 헤더(X-Origin-Verify)로 확인한다(frontend.tf, 공통 ADR-054).
 #   ai:      backend 서버에서 오는 8000만 받는다(외부 비공개, ADR-001).
 data "aws_ec2_managed_prefix_list" "cloudfront" {
   name = "com.amazonaws.global.cloudfront.origin-facing"
