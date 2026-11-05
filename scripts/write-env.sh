@@ -20,8 +20,14 @@ example_file="$1"
 output_file="$2"
 
 # 없으면 서버가 기동하지 않는 키
-#   backend: DB 접속, JWT 서명 키(기본값 없음), S3 이미지 저장소(STORAGE_TYPE=s3이면 나머지 셋이 필요)
-REQUIRED_KEYS=(DB_URL DB_USERNAME DB_PASSWORD JWT_SECRET STORAGE_TYPE IMAGE_PUBLIC_BASE_URL S3_BUCKET S3_REGION)
+#   backend: DB 접속, JWT 서명 키(기본값 없음), S3 이미지 저장소(STORAGE_TYPE=s3이면 나머지 셋이 필요),
+#            CloudFront 원본 확인 값(ORIGIN_VERIFY_SECRET. 없으면 nginx가 검사 없이 열리지 않도록 배포를 멈춘다, ADR-054)
+REQUIRED_KEYS=(DB_URL DB_USERNAME DB_PASSWORD JWT_SECRET STORAGE_TYPE IMAGE_PUBLIC_BASE_URL S3_BUCKET S3_REGION ORIGIN_VERIFY_SECRET)
+
+# 값 형식을 검사하는 키. nginx 설정 파일에 그대로 들어가므로 영문자·숫자 32자 이상만 받는다(Terraform random_password 형식).
+# 따옴표·$·; 같은 문자가 설정을 깨거나 바꾸지 못하게 하고, 짧은 값을 막는다.
+NGINX_SECRET_KEYS=(ORIGIN_VERIFY_SECRET ORIGIN_VERIFY_SECRET_NEXT)
+NGINX_SECRET_PATTERN='^[A-Za-z0-9]{32,}$'
 
 if [[ ! -f "$example_file" ]]; then
   echo "목록 파일이 없습니다: $example_file" >&2
@@ -54,6 +60,12 @@ for key in "${keys[@]}"; do
     fi
     continue
   fi
+  for secret_key in "${NGINX_SECRET_KEYS[@]}"; do
+    if [[ "$key" == "$secret_key" && ! "$value" =~ $NGINX_SECRET_PATTERN ]]; then
+      echo "오류: $key 값은 영문자·숫자만, 32자 이상이어야 합니다." >&2
+      exit 1
+    fi
+  done
   if [[ "$value" == *$'\n'* ]]; then
     echo "오류: $key 값에 줄바꿈이 있습니다. .env 한 줄에 담을 수 없습니다." >&2
     exit 1
