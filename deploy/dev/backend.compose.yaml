@@ -40,7 +40,7 @@ services:
       start_period: 90s
 
   edge:
-    # 공식 nginx 이미지의 ECR Public 미러. Docker Hub 익명 pull 횟수 제한을 피한다.
+    # 공식 nginx 이미지의 ECR Public 미러. nginx 이미지는 Docker Hub가 아니라 ECR Public에서 받는다.
     # 이 이미지는 .env의 *_IMAGE가 아니라 여기에 고정한다(deploy.sh는 .env의 첫 *_IMAGE로 ECR 로그인 주소를 정한다).
     # 올릴 때는 정확한 버전으로 바꾸고 아래 설정으로 nginx -t를 확인한다. stable 줄(짝수 마이너)을 쓴다.
     image: public.ecr.aws/nginx/nginx:1.30.6-alpine
@@ -63,12 +63,17 @@ services:
       retries: 3
       start_period: 5s
 
+# 로컬에서 `docker compose config`로 확인할 때는 이미지 변수와 함께 더미 값을 준다(영문자·숫자 32~128자, 값은 아무거나):
+#   BACKEND_IMAGE=check ORIGIN_VERIFY_SECRET=dummydummydummydummydummydummy00 docker compose -f deploy/dev/backend.compose.yaml config
+# ORIGIN_VERIFY_SECRET이 없으면 config도 실패한다(의도한 동작).
+#
 # nginx 설정. compose가 ${...}를 값으로 바꾸므로 nginx 변수의 $는 $$로 쓴다.
+#   - 비밀 값은 map 키로 들어가므로 길이는 write-env.sh가 32~128자로 제한한다(map_hash_bucket_size 256에 맞춤).
 #   - ORIGIN_VERIFY_SECRET은 필수다. 없으면 compose가 실패해 검사 없이 열리지 않는다.
 #   - ORIGIN_VERIFY_SECRET_NEXT는 값 교체 때만 쓴다. 비면 현재 값과 같게 취급한다(빈 헤더가 통과하지 않는다).
 #     같은 키가 한 map에 두 번 있으면 nginx 설정 오류라서 현재 값용·NEXT용 map을 나눠 각각 0/1을 낸다.
 #   - 서비스 이름 backend는 Docker DNS(127.0.0.11)로 요청 때 찾는다. backend 컨테이너가 다시 만들어져 IP가 바뀌어도 따라간다.
-#   - X-Origin-Verify는 backend로 넘기지 않는다. Host·쿠키·Set-Cookie·X-Request-Id는 그대로 지나간다.
+#   - Host는 받은 값 그대로(포트 포함) 넘긴다($http_host). X-Origin-Verify는 backend로 넘기지 않는다. 쿠키·Set-Cookie·X-Request-Id는 그대로 지나간다.
 #     X-Forwarded-*는 새로 붙이지 않는다(CloudFront가 보낸 값은 그대로 넘어간다).
 #   - 접근 로그는 남기지 않는다. 요청 로그는 backend가 남긴다.
 configs:
@@ -76,6 +81,8 @@ configs:
     content: |
       server_tokens off;
       resolver 127.0.0.11 valid=10s ipv6=off;
+      # map 키(비밀 값, Terraform 값은 48자)가 기본 버킷 크기(64바이트)를 넘으면 nginx가 기동하지 않는다.
+      map_hash_bucket_size 256;
 
       map $$http_x_origin_verify $$origin_match_current {
         default 0;
@@ -106,7 +113,7 @@ configs:
           set $$backend_upstream http://backend:8080;
           proxy_pass $$backend_upstream;
           proxy_http_version 1.1;
-          proxy_set_header Host $$host;
+          proxy_set_header Host $$http_host;
           proxy_set_header X-Origin-Verify "";
         }
       }

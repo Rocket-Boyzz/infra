@@ -66,7 +66,7 @@ Secrets:
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | 구글 로그인 키. 선택 | backend. `*_CLIENT_ID`는 프론트 빌드에도 넘김 |
 | `OPENAI_API_KEY` | OpenAI 키. 아직 쓰는 곳이 없으면 비워 둬도 된다 | AI |
 | `LANGSMITH_API_KEY` | LangSmith 키(ADR-019). 선택(비우면 실행 추적을 보내지 않음) | AI |
-| `ORIGIN_VERIFY_SECRET` | CloudFront가 backend 원본에 붙이는 비밀 헤더 값. `terraform output -raw origin_verify_secret`. 영문자·숫자 32자 이상. **필수**: 없으면 backend 배포가 멈춘다. 등록 순서는 [CloudFront 원본 확인](#cloudfront-원본-확인-x-origin-verify) | backend |
+| `ORIGIN_VERIFY_SECRET` | CloudFront가 backend 원본에 붙이는 비밀 헤더 값. `terraform output -raw origin_verify_secret`. 영문자·숫자 32~128자. **필수**: 없으면 backend 배포가 멈춘다. 등록 순서는 [CloudFront 원본 확인](#cloudfront-원본-확인-x-origin-verify) | backend |
 | `ORIGIN_VERIFY_SECRET_NEXT` | 위 값을 교체할 때만 쓰는 새 값. 평소에는 만들지 않는다(없거나 비면 `ORIGIN_VERIFY_SECRET`과 같게 취급) | backend |
 | `AI_SERVICE_TOKEN` | backend → AI 서버 서비스 토큰(공통 ADR-034). 두 서버에 같은 값을 넣는다. `openssl rand -base64 48` 결과. 선택: 비우면 backend가 Authorization 헤더 없이 부른다. AI 서버는 아직 이 값을 검증하지 않는다 | backend, AI |
 | `APP_REPOS_TOKEN` | backend·ai·frontend 저장소 Contents 읽기 권한만 준 fine-grained 토큰(비공개 저장소 checkout용) | 워크플로 |
@@ -174,6 +174,11 @@ terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocke
 
 - 값이 없으면 compose와 `scripts/write-env.sh`가 실패한다. 검사가 빠진 채로 열리지 않는다.
 - `edge`는 접근 로그를 남기지 않는다. 요청 로그는 backend가 남긴다.
+- 로컬에서 backend compose를 확인할 때는 이미지 변수와 함께 더미 값도 준다. 값이 없으면 `config`도 실패한다(의도한 동작).
+  ```bash
+  BACKEND_IMAGE=check ORIGIN_VERIFY_SECRET=dummydummydummydummydummydummy00 docker compose -f deploy/dev/backend.compose.yaml config
+  ```
+- backend 배포 때마다 `deploy.sh`가 `edge`를 새 설정으로 다시 만든다(값만 바뀐 배포에서도 낡은 값이 남지 않게). backend도 매번 다시 만들어지므로 추가 중단은 짧다.
 - 서버에서 `docker compose config`를 실행하면 nginx 설정에 들어간 값이 그대로 출력된다. 화면을 공유하거나 로그에 붙이지 않는다.
 
 ### 적용 순서 (반드시 이 순서)
@@ -192,7 +197,7 @@ terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocke
 순서가 바뀌면 안 된다. 3을 1보다 먼저 하면 CloudFront가 헤더를 보내지 않아 **모든 API가 403**이 된다. 3을 2보다 먼저 하면 `.env`를 만드는 단계에서 멈춰 배포가 실패하고, 서버는 이전 상태 그대로다. 이 변경이 infra develop에 머지되면 배포가 자동으로 돌므로, 머지 전에 1~2를 끝낸다.
 
 ### 확인
-- 배포 로그: `deploy-backend` 작업의 `== backend 8080 원본 헤더 확인` 단계가 `403 확인`을 출력한다. 403이 아니면 배포가 실패한다.
+- 배포 로그: `deploy-backend` 작업의 `== backend 8080 원본 헤더 확인` 단계가 `헤더 없음 → 403 확인`, `ORIGIN_VERIFY_SECRET → 200 확인`(교체 중에는 `ORIGIN_VERIFY_SECRET_NEXT → 200 확인`도)을 출력한다. 하나라도 어긋나면 배포가 실패한다. 값은 서버 `.env`에서 읽어 임시 파일로 넘기며 로그에 남지 않는다.
 - 배포 후: `scripts/smoke-dev.sh <DEV_BASE_URL>`의 `/actuator/health`가 200이다. CloudFront가 붙인 헤더가 nginx를 통과한다는 뜻이다.
 - 서버 안(SSM 접속 후): 헤더 없이 부르면 403이고, 컨테이너 둘 다 healthy다.
   ```bash
@@ -212,7 +217,8 @@ terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocke
    cd terraform/dev
    terraform apply -replace=random_password.origin_verify -target=random_password.origin_verify
    ```
-2. 새 값을 `ORIGIN_VERIFY_SECRET_NEXT`에 넣고 backend를 배포한다. nginx가 기존 값과 새 값을 모두 받는다.
+   - **이 뒤 3단계 전까지 일반 `terraform apply`를 하지 않는다.** 하면 CloudFront가 새 값을 먼저 보내서 nginx가 아직 모르는 값이라 **모든 API가 403**이 된다.
+2. 새 값을 `ORIGIN_VERIFY_SECRET_NEXT`에 넣고 backend를 배포한다. nginx가 기존 값과 새 값을 모두 받는다. 배포의 양성 확인(`ORIGIN_VERIFY_SECRET_NEXT → 200 확인`)이 통과해야 nginx가 새 값을 실제로 받는다는 뜻이므로, 이 단계가 실패하면 3으로 넘어가지 않는다.
    ```bash
    terraform output -raw origin_verify_secret | gh secret set ORIGIN_VERIFY_SECRET_NEXT --env dev -R Rocket-Boyzz/infra
    ```
@@ -231,7 +237,7 @@ terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocke
 ### 문제가 생겼을 때
 | 증상 | 원인 | 조치 |
 |---|---|---|
-| 배포가 `ORIGIN_VERIFY_SECRET` 필수 키 오류로 멈춤 | Secret 미등록 또는 영문자·숫자 32자 미만 | 적용 순서 2를 한 뒤 다시 배포 |
+| 배포가 `ORIGIN_VERIFY_SECRET` 필수 키 오류로 멈춤 | Secret 미등록 또는 영문자·숫자 32~128자가 아님 | 적용 순서 2를 한 뒤 다시 배포 |
 | 배포는 성공했는데 Smoke Test의 `/actuator/health`가 403 | Secret 값이 CloudFront가 보내는 값과 다름, 또는 Terraform apply 전 | `terraform output -raw origin_verify_secret`과 Secret 값을 맞추고 `terraform plan`이 "No changes"인지 확인한 뒤 다시 배포 |
 | 배포 로그 `원본 헤더 확인`에서 실패 | 8080이 헤더를 확인하지 않음(`edge`가 안 뜸 등) | SSM으로 접속해 `docker compose -p naeil-dev-backend ps`, `docker logs naeil-dev-backend-edge-1` 확인 |
 
