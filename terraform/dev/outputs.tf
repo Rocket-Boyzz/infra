@@ -76,3 +76,10 @@ output "db_password" {
   value       = random_password.db.result
   sensitive   = true
 }
+
+# CloudFront가 backend 원본에 붙이는 비밀 헤더 값. Environment dev 의 Secret ORIGIN_VERIFY_SECRET에 넣는다(docs/deploy-dev.md).
+output "origin_verify_secret" {
+  description = "backend ORIGIN_VERIFY_SECRET (terraform output -raw origin_verify_secret)"
+  value       = random_password.origin_verify.result
+  sensitive   = true
+}

@@ -5,14 +5,16 @@
 ```
 브라우저 ─HTTPS─ CloudFront ─┬─ /*                        → S3 (프론트 정적 파일, 확장자 없는 경로는 index.html)
                              ├─ /product-images/*         → S3 (상품 이미지. backend가 올림)
-                             └─ /api/*, /actuator/health → backend EC2:8080 ─┬─ http://ai.naeil-dev.internal:8000 → AI EC2 (외부 비공개)
-                                                                             └─ RDS PostgreSQL (프라이빗 서브넷)
+                             └─ /api/*, /actuator/health → backend EC2:8080 (nginx, X-Origin-Verify 확인) → backend ─┬─ http://ai.naeil-dev.internal:8000 → AI EC2 (외부 비공개)
+                                                                                                                └─ RDS PostgreSQL (프라이빗 서브넷)
 ```
+
+CloudFront가 backend 원본 요청에 비밀 헤더 `X-Origin-Verify`를 붙이고, backend 서버의 nginx(`edge` 컨테이너)가 값이 맞을 때만 backend로 넘긴다(없거나 틀리면 403). 보안 그룹이 8080을 여는 CloudFront 접두사 목록에는 다른 사람의 CloudFront 배포도 들어 있어, 보안 그룹만으로는 우리 CloudFront에서 온 요청인지 가릴 수 없기 때문이다(공통 ADR-054, 제안). 값 설정과 적용 순서는 [CloudFront 원본 확인](#cloudfront-원본-확인-x-origin-verify)에 있다.
 
 | 구성 | 내용 | 파일 |
 |---|---|---|
 | 네트워크 | VPC, 퍼블릭 서브넷 2(EC2), 프라이빗 서브넷 2(RDS). NAT 없음 | `terraform/dev/network.tf` |
-| 서버 | backend EC2, AI EC2 각 1대(t3.small, Amazon Linux 2023, Docker). SSH 없이 SSM으로 접속·배포 | `terraform/dev/ec2.tf` |
+| 서버 | backend EC2, AI EC2 각 1대(t3.small, Amazon Linux 2023, Docker). SSH 없이 SSM으로 접속·배포. backend 서버는 8080을 nginx(`edge`)가 받고 backend 컨테이너는 포트를 공개하지 않음 | `terraform/dev/ec2.tf`, `deploy/dev/backend.compose.yaml` |
 | 서버 간 연결 | backend → `ai.naeil-dev.internal`(VPC 내부 DNS). AI 8000은 backend 보안 그룹에서만 받음 | `terraform/dev/ec2.tf`, `network.tf` |
 | DB | RDS PostgreSQL 17(db.t4g.micro). backend 서버만 접속. Multi-AZ 없음 | `terraform/dev/rds.tf` |
 | 프론트 | S3 + CloudFront. 주소는 `naeil-market.kro.kr`(화면·API), `api.naeil-market.kro.kr`(API만), CloudFront 기본 도메인 | `terraform/dev/frontend.tf`, `domain.tf` |
@@ -64,6 +66,8 @@ Secrets:
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | 구글 로그인 키. 선택 | backend. `*_CLIENT_ID`는 프론트 빌드에도 넘김 |
 | `OPENAI_API_KEY` | OpenAI 키. 아직 쓰는 곳이 없으면 비워 둬도 된다 | AI |
 | `LANGSMITH_API_KEY` | LangSmith 키(ADR-019). 선택(비우면 실행 추적을 보내지 않음) | AI |
+| `ORIGIN_VERIFY_SECRET` | CloudFront가 backend 원본에 붙이는 비밀 헤더 값. `terraform output -raw origin_verify_secret`. 영문자·숫자 32~128자. **필수**: 없으면 backend 배포가 멈춘다. 등록 순서는 [CloudFront 원본 확인](#cloudfront-원본-확인-x-origin-verify) | backend |
+| `ORIGIN_VERIFY_SECRET_NEXT` | 위 값을 교체할 때만 쓰는 새 값. 평소에는 만들지 않는다(없거나 비면 `ORIGIN_VERIFY_SECRET`과 같게 취급) | backend |
 | `AI_SERVICE_TOKEN` | backend → AI 서버 서비스 토큰(공통 ADR-034). 두 서버에 같은 값을 넣는다. `openssl rand -base64 48` 결과. 선택: 비우면 backend가 Authorization 헤더 없이 부른다. AI 서버는 아직 이 값을 검증하지 않는다 | backend, AI |
 | `APP_REPOS_TOKEN` | backend·ai·frontend 저장소 Contents 읽기 권한만 준 fine-grained 토큰(비공개 저장소 checkout용) | 워크플로 |
 
@@ -158,6 +162,88 @@ terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocke
    curl -s -o /dev/null -w '%{http_code}\n' https://api.naeil-market.kro.kr/actuator/health  # 200 (backend가 떠 있을 때)
    ```
 
+## CloudFront 원본 확인 (X-Origin-Verify)
+(ROC-204, 공통 ADR-054 제안) backend 서버의 8080은 우리 CloudFront가 보낸 요청만 받는다. 값은 Terraform이 만들고, CloudFront와 backend 서버의 nginx가 같은 값을 쓴다.
+
+| 구성 | 내용 |
+|---|---|
+| CloudFront | backend 원본(`/api/*`, `/actuator/health`)에 `X-Origin-Verify: <값>`을 붙인다. 사용자가 같은 이름의 헤더를 보내도 이 값으로 덮어쓴다 |
+| backend 서버 nginx(`edge`) | 서버의 8080을 받는다. 헤더가 `ORIGIN_VERIFY_SECRET`(교체 중에는 `ORIGIN_VERIFY_SECRET_NEXT`도)과 같으면 `backend:8080`으로 넘기고 아니면 403. `X-Origin-Verify`는 backend로 넘기지 않는다 |
+| backend 컨테이너 | 호스트에 포트를 공개하지 않는다. 서버 안 요청(컨테이너 헬스체크, backend → AI 확인)은 nginx를 거치지 않아 헤더가 필요 없다 |
+| 보안 그룹·CloudFront 경로·Smoke Test | 그대로다 |
+
+- 값이 없으면 compose와 `scripts/write-env.sh`가 실패한다. 검사가 빠진 채로 열리지 않는다.
+- `edge`는 접근 로그를 남기지 않는다. 요청 로그는 backend가 남긴다.
+- 로컬에서 backend compose를 확인할 때는 이미지 변수와 함께 더미 값도 준다. 값이 없으면 `config`도 실패한다(의도한 동작).
+  ```bash
+  BACKEND_IMAGE=check ORIGIN_VERIFY_SECRET=dummydummydummydummydummydummy00 docker compose -f deploy/dev/backend.compose.yaml config
+  ```
+- backend 배포 때마다 `deploy.sh`가 `edge`를 새 설정으로 다시 만든다(값만 바뀐 배포에서도 낡은 값이 남지 않게). backend도 매번 다시 만들어지므로 추가 중단은 짧다.
+- 서버에서 `docker compose config`를 실행하면 nginx 설정에 들어간 값이 그대로 출력된다. 화면을 공유하거나 로그에 붙이지 않는다.
+
+### 적용 순서 (반드시 이 순서)
+1. **Terraform apply.** CloudFront가 헤더를 보내기 시작한다. backend 서버는 아직 헤더를 보지 않으므로 서비스는 그대로다.
+   ```bash
+   cd terraform/dev
+   terraform plan    # random_password.origin_verify 추가, aws_cloudfront_distribution.this는 수정(~). 교체(-/+)가 있으면 멈추고 확인한다
+   terraform apply
+   ```
+2. **Secret 등록.**
+   ```bash
+   terraform output -raw origin_verify_secret | gh secret set ORIGIN_VERIFY_SECRET --env dev -R Rocket-Boyzz/infra
+   ```
+3. **backend 배포.** Actions > **Deploy dev** > Run workflow > `backend`(infra develop에 이 변경이 머지되면 자동으로도 돈다). nginx가 적용된다.
+
+순서가 바뀌면 안 된다. 3을 1보다 먼저 하면 CloudFront가 헤더를 보내지 않아 **모든 API가 403**이 된다. 3을 2보다 먼저 하면 `.env`를 만드는 단계에서 멈춰 배포가 실패하고, 서버는 이전 상태 그대로다. 이 변경이 infra develop에 머지되면 배포가 자동으로 돌므로, 머지 전에 1~2를 끝낸다.
+
+### 확인
+- 배포 로그: `deploy-backend` 작업의 `== backend 8080 원본 헤더 확인` 단계가 `헤더 없음 → 403 확인`, `ORIGIN_VERIFY_SECRET → 200 확인`(교체 중에는 `ORIGIN_VERIFY_SECRET_NEXT → 200 확인`도)을 출력한다. 하나라도 어긋나면 배포가 실패한다. 값은 서버 `.env`에서 읽어 임시 파일로 넘기며 로그에 남지 않는다.
+- 배포 후: `scripts/smoke-dev.sh <DEV_BASE_URL>`의 `/actuator/health`가 200이다. CloudFront가 붙인 헤더가 nginx를 통과한다는 뜻이다.
+- 서버 안(SSM 접속 후): 헤더 없이 부르면 403이고, 컨테이너 둘 다 healthy다.
+  ```bash
+  curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/actuator/health   # 403
+  docker compose -p naeil-dev-backend ps
+  ```
+- 헤더 덮어쓰기: 사용자가 틀린 값을 보내도 CloudFront가 덮어써서 통과한다. 적용 뒤 한 번 확인한다(ADR-054 "확인 필요").
+  ```bash
+  curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Origin-Verify: wrong' https://naeil-market.kro.kr/actuator/health   # 200
+  ```
+
+### 값 교체
+유출이 의심될 때 한다(주기는 정하지 않았다). 값이 바뀌는 동안에도 요청이 끊기지 않도록 nginx가 두 값을 함께 받게 한 뒤 CloudFront를 바꾼다. 새 값은 Terraform이 만들어야 CloudFront와 같아지므로, 새 값만 먼저 만들어 state에 둔다.
+
+1. 새 값만 만든다. CloudFront는 아직 그대로다.
+   ```bash
+   cd terraform/dev
+   terraform apply -replace=random_password.origin_verify -target=random_password.origin_verify
+   ```
+   - **이 뒤 3단계 전까지 일반 `terraform apply`를 하지 않는다.** 하면 CloudFront가 새 값을 먼저 보내서 nginx가 아직 모르는 값이라 **모든 API가 403**이 된다.
+2. 새 값을 `ORIGIN_VERIFY_SECRET_NEXT`에 넣고 backend를 배포한다. nginx가 기존 값과 새 값을 모두 받는다. 배포의 양성 확인(`ORIGIN_VERIFY_SECRET_NEXT → 200 확인`)이 통과해야 nginx가 새 값을 실제로 받는다는 뜻이므로, 이 단계가 실패하면 3으로 넘어가지 않는다.
+   ```bash
+   terraform output -raw origin_verify_secret | gh secret set ORIGIN_VERIFY_SECRET_NEXT --env dev -R Rocket-Boyzz/infra
+   ```
+3. CloudFront에 새 값을 반영한다. 배포 상태가 `Deployed`가 될 때까지 기다린다(수 분). 그 사이에는 기존 값을 보내는 엣지와 새 값을 보내는 엣지가 섞여 있다.
+   ```bash
+   terraform apply
+   ```
+4. `ORIGIN_VERIFY_SECRET`을 새 값으로 바꾸고 `ORIGIN_VERIFY_SECRET_NEXT`를 지운 뒤 backend를 다시 배포한다. 이제 기존 값은 받지 않는다.
+   ```bash
+   terraform output -raw origin_verify_secret | gh secret set ORIGIN_VERIFY_SECRET --env dev -R Rocket-Boyzz/infra
+   gh secret delete ORIGIN_VERIFY_SECRET_NEXT --env dev -R Rocket-Boyzz/infra
+   ```
+
+1~3 사이에 `terraform plan`을 돌리면 CloudFront 수정이 보이는 것이 정상이다. 3이 끝나기 전에 4를 하면 CloudFront가 아직 기존 값을 보내는 동안 API가 403이 된다.
+
+### 문제가 생겼을 때
+| 증상 | 원인 | 조치 |
+|---|---|---|
+| 배포가 `ORIGIN_VERIFY_SECRET` 필수 키 오류로 멈춤 | Secret 미등록 또는 영문자·숫자 32~128자가 아님 | 적용 순서 2를 한 뒤 다시 배포 |
+| 배포는 성공했는데 Smoke Test의 `/actuator/health`가 403 | Secret 값이 CloudFront가 보내는 값과 다름, 또는 Terraform apply 전 | `terraform output -raw origin_verify_secret`과 Secret 값을 맞추고 `terraform plan`이 "No changes"인지 확인한 뒤 다시 배포 |
+| 배포 로그 `원본 헤더 확인`에서 실패 | 8080이 헤더를 확인하지 않음(`edge`가 안 뜸 등) | SSM으로 접속해 `docker compose -p naeil-dev-backend ps`, `docker logs naeil-dev-backend-edge-1` 확인 |
+
+### 되돌리기
+infra 변경(ROC-204)을 되돌려(revert) 머지하고 backend를 배포한다. backend 컨테이너가 다시 8080을 직접 공개하고 `edge`는 `--remove-orphans`로 지워진다. CloudFront의 헤더와 Secret은 남아 있어도 backend가 무시하므로 급하지 않으면 그대로 둔다. 되돌린 동안에는 다른 사람의 CloudFront 배포로 backend에 닿는 길이 다시 열린다.
+
 ## 배포하기
 바뀐 서비스만 새로 빌드·배포하고, 나머지 서비스는 떠 있는 그대로 둔다. Smoke Test는 매번 전체 경로를 확인한다.
 
@@ -225,7 +311,8 @@ jobs:
 | 확인 | 위치 |
 |---|---|
 | AI 컨테이너 헬스체크 통과 | `deploy-ai` 작업 로그 (`docker compose up --wait`) |
-| backend 컨테이너 헬스체크 통과 | `deploy-backend` 작업 로그 |
+| backend·edge(nginx) 컨테이너 헬스체크 통과 | `deploy-backend` 작업 로그 |
+| backend 서버 8080이 헤더 없는 요청에 403 | `deploy-backend` 작업 로그 (`deploy/dev/deploy.sh`). backend를 배포할 때만 확인한다 |
 | backend 컨테이너 → AI 서버(`ai.naeil-dev.internal:8000/health`) | `deploy-backend` 작업 로그 (`deploy/dev/deploy.sh`). backend를 배포할 때만 확인한다 |
 | 브라우저 경로: CloudFront → 프론트 `/`, SPA 경로, backend `/actuator/health` | `smoke-test` 작업 (`scripts/smoke-dev.sh`) |
 
@@ -234,7 +321,8 @@ jobs:
 ## 아직 하지 않은 것
 - **앱 레포 자동 배포 연결:** 위 `request-dev-deploy.yml`과 `INFRA_DISPATCH_TOKEN`을 각 앱 레포에 아직 넣지 않았다. 그 전까지는 수동 실행으로 배포한다.
 - **AI만 배포할 때 backend → AI 확인:** backend 배포 때만 확인한다. AI만 배포하면 AI 컨테이너 헬스체크만 본다.
-- **CloudFront → backend 구간 HTTPS:** 브라우저 → CloudFront는 HTTPS(`naeil-market.kro.kr` 인증서, [3. 도메인 연결](#3-도메인-연결-내도메인한국))지만, CloudFront → backend EC2 구간은 HTTP다(보안 그룹이 CloudFront 외 접근을 막음).
+- **CloudFront → backend 구간 HTTPS:** 브라우저 → CloudFront는 HTTPS(`naeil-market.kro.kr` 인증서, [3. 도메인 연결](#3-도메인-연결-내도메인한국))지만, CloudFront → backend EC2 구간은 HTTP다. 보안 그룹은 CloudFront 접두사 목록(다른 사람의 CloudFront 포함)만 허용하고, 우리 CloudFront에서 온 요청인지는 nginx가 비밀 헤더로 확인한다([CloudFront 원본 확인](#cloudfront-원본-확인-x-origin-verify)). 헤더도 이 구간에서는 암호화되지 않는다.
+- **CloudFront를 거쳐 오는 남용 제한:** 요청 수 제한은 정하지 않았다(ADR-054 범위 밖).
 - **AI 서버 프라이빗 서브넷:** NAT Gateway나 VPC 엔드포인트가 없어 AI EC2도 퍼블릭 서브넷에 두고(이미지 pull용 외부 연결), 들어오는 요청은 보안 그룹으로 backend 서버만 허용한다.
 - **backend가 AI를 부르는 API:** AI 서버 주소(`AI_BASE_URL`, Variable `AI_INTERNAL_URL`)와 서비스 토큰(`AI_SERVICE_TOKEN`)은 backend에 넣었다(ROC-185). 실제로 AI를 부르는 기능은 ROC-186이 배포될 때부터 동작한다. 그 전에는 backend 컨테이너 네트워크에서 AI를 직접 불러 연결을 확인한다.
 - **AI 서버의 서비스 토큰 검증:** `AI_SERVICE_TOKEN`을 AI 서버 `.env`에도 넣지만 ai 서버는 아직 읽지 않는다(ai 레포 `.env.example`에 없고 검증 코드도 없음, ai 쪽 Task 없음). ai가 검증을 넣을 때 같은 이름과 Bearer 형식을 쓰기로 했다(공통 ADR-045).

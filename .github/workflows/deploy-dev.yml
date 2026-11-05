@@ -200,6 +200,7 @@ jobs:
 
       # backend 키 목록에 있는 값으로만 .env를 만든다(ROC-139).
       # 이미지 저장소·콜백 주소·AI 서버 주소는 비밀값이 아니라 Terraform 출력(Environment 변수)으로 채운다.
+      # ORIGIN_VERIFY_SECRET은 필수다. 비면 이 단계에서 멈춘다(nginx가 검사 없이 열리지 않게, ADR-054).
       - name: Write .env
         env:
           DB_URL: ${{ secrets.DB_URL }}
@@ -219,6 +220,8 @@ jobs:
           S3_REGION: ${{ vars.AWS_REGION }}
           AI_BASE_URL: ${{ vars.AI_INTERNAL_URL }}
           AI_SERVICE_TOKEN: ${{ secrets.AI_SERVICE_TOKEN }}
+          ORIGIN_VERIFY_SECRET: ${{ secrets.ORIGIN_VERIFY_SECRET }}
+          ORIGIN_VERIFY_SECRET_NEXT: ${{ secrets.ORIGIN_VERIFY_SECRET_NEXT }}
           BACKEND_IMAGE: ${{ vars.ECR_REGISTRY }}/${{ vars.ECR_REPOSITORY_PREFIX }}/backend:${{ env.IMAGE_TAG }}
         run: |
           scripts/write-env.sh env/dev.backend.env.example "$RUNNER_TEMP/backend.env"
@@ -231,7 +234,7 @@ jobs:
           aws s3 cp --quiet "$RUNNER_TEMP/backend.env" "$DEPLOY_PREFIX/.env"
           rm -f "$RUNNER_TEMP/backend.env"
 
-      # backend 컨테이너 안에서 AI 서버(내부 도메인)까지 요청이 가는지 함께 확인한다.
+      # backend 컨테이너 안에서 AI 서버(내부 도메인)까지 요청이 가는지, 서버의 8080이 헤더 없는 요청에 403을 주는지 함께 확인한다.
       - name: Run deploy on backend EC2
         env:
           INSTANCE_ID: ${{ vars.BACKEND_INSTANCE_ID }}
