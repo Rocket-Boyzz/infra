@@ -175,6 +175,7 @@ terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocke
 | CloudFront | backend 원본(`/api/*`, `/actuator/health`)에 `X-Origin-Verify: <값>`을 붙인다. 사용자가 같은 이름의 헤더를 보내도 이 값으로 덮어쓴다 |
 | backend 서버 nginx(`edge`) | 서버의 8080을 받는다. 헤더가 `ORIGIN_VERIFY_SECRET`(교체 중에는 `ORIGIN_VERIFY_SECRET_NEXT`도)과 같으면 `backend:8080`으로 넘기고 아니면 403. `X-Origin-Verify`는 backend로 넘기지 않는다 |
 | backend 컨테이너 | 호스트에 포트를 공개하지 않는다. 서버 안 요청(컨테이너 헬스체크, backend → AI 확인)은 nginx를 거치지 않아 헤더가 필요 없다 |
+| `/actuator/prometheus` | 헤더가 맞아도 `edge`가 404로 막는다(ROC-141, 메트릭은 Prometheus가 compose 네트워크로 직접 읽는다). `/actuator/health`와 `/api/*`는 그대로다 |
 | 보안 그룹·CloudFront 경로·Smoke Test | 그대로다 |
 
 - 값이 없으면 compose와 `scripts/write-env.sh`가 실패한다. 검사가 빠진 채로 열리지 않는다.
@@ -255,14 +256,20 @@ infra 변경(ROC-204)을 되돌려(revert) 머지하고 backend를 배포한다.
 | 항목 | 내용 |
 |---|---|
 | 이미지 | Docker Hub 공식 `prom/prometheus`를 정확한 버전으로 고정(`backend.compose.yaml`) |
-| 자원 | 컨테이너 메모리 상한 256MB. backend 컨테이너의 메모리 설정은 바꾸지 않았다(첫 배포 뒤 아래 명령으로 측정) |
+| 자원 | 컨테이너 메모리 상한 256MB, 스왑 추가 사용 없음(`memswap_limit: 256m`), Go 메모리 목표 200MiB(`GOMEMLIMIT`). backend 컨테이너의 메모리 설정은 바꾸지 않았다(첫 배포 뒤 아래 명령으로 측정) |
 | 수집 대상 | `backend` → `http://backend:8080/actuator/prometheus`(같은 compose 네트워크, nginx `edge`를 거치지 않음), `ai` → `http://ai.naeil-dev.internal:8000/metrics`, `prometheus`(자기 자신) |
+| 시계열 상한 | job마다 `sample_limit`(backend 20000, ai·prometheus 5000). 고유값 라벨을 실수로 넣어 시계열이 폭증해도 메모리 상한을 지키려는 안전장치다. 넘으면 그 수집이 버려지고 `/targets`에 `sample limit exceeded`로 DOWN이 보인다 |
+| 대상 쪽 조건 | 서버에 떠 있는 이미지가 메트릭 경로를 낼 때만 UP이다. `backend`는 backend 레포 ROC-105 이후 이미지, `ai`는 ai 레포 ROC-81(2026-10-30 병합) 이후 이미지로 다시 배포돼야 한다. 그전 이미지는 `/actuator/prometheus`·`/metrics`가 없어 404로 DOWN이다(배포 실패 아님) |
 | 주기·보관 | 15초마다 수집. 15일 또는 2GB 중 먼저 닿는 쪽에서 지움. 데이터는 이름 있는 볼륨 `naeil-dev-backend_prometheus_data`라 재배포·재시작·컨테이너 재생성에도 남는다 |
 | 화면 | 서버 안 `127.0.0.1:9090`에만 연다. 인증이 없으므로 서버 밖으로 열지 않는다. 관리 API·`/-/reload`(lifecycle)는 꺼져 있다 |
 | 설정 파일 | `deploy/dev/prometheus.yml`. `deploy/dev/backend.files`에 적혀 있어 backend 배포 때 서버의 `/opt/naeil-dev/backend/config/`로 간다 |
 | 라벨 규칙 | 사용자 ID·상품 ID·jobId·traceId 같은 고유값을 라벨에 넣지 않는다(시계열이 무한히 늘어난다) |
 
 backend 서버 8080은 `edge`가 헤더 없는 요청을 403으로 막지만(공통 ADR-054), Prometheus는 compose 네트워크로 `backend:8080`을 직접 읽으므로 막히지 않는다. 호스트의 `127.0.0.1:8080`은 `edge`라서 403이다. 서버 안에서 확인할 때 헷갈리지 않게 주의한다.
+
+반대로 `edge`는 헤더가 맞아도 `/actuator/prometheus`를 404로 막는다(방어 계층). CloudFront 동작을 넓히거나 비밀 헤더가 새도 메트릭이 서버 밖으로 나가지 않게 하려는 것이고, `/actuator/health`와 `/api/*`는 그대로 backend로 간다.
+
+배포 순서: `deploy.sh`는 backend·edge를 먼저 띄우고 원본 헤더 확인(403/200)과 backend → AI 확인까지 마친 뒤 **맨 마지막에** Prometheus를 띄운다. Prometheus 문제로 배포가 실패해도 backend와 `edge`는 이미 새 상태이고 원본 헤더 확인은 끝난 뒤다.
 
 ### 보는 방법
 SSM 포트 포워딩으로 내 PC의 `localhost:9090`을 서버의 `127.0.0.1:9090`에 연결한다. SSH와 외부 포트는 쓰지 않는다.
@@ -274,11 +281,11 @@ SSM 포트 포워딩으로 내 PC의 `localhost:9090`을 서버의 `127.0.0.1:90
      --document-name AWS-StartPortForwardingSession \
      --parameters portNumber=9090,localPortNumber=9090
    ```
-3. 브라우저에서 `http://localhost:9090/targets`를 연다. 대상 3개(`prometheus`, `backend`, `ai`)의 상태가 `UP`인지 본다. 쿼리는 `http://localhost:9090/graph`에서 한다(예: `up`).
+3. 브라우저에서 `http://localhost:9090/targets`를 연다. 대상 3개(`prometheus`, `backend`, `ai`)의 상태를 본다. `prometheus`는 항상 `UP`이고, `backend`·`ai`는 위 "대상 쪽 조건"을 만족하는 이미지가 떠 있어야 `UP`이다(아니면 404로 `DOWN`). 쿼리는 `http://localhost:9090/graph`에서 한다(예: `up`).
    - 내 PC의 9090이 이미 쓰이고 있으면 `localPortNumber=19090`처럼 바꾸고 `http://localhost:19090`으로 연다.
 
 ### 확인
-- 배포 로그: `deploy-backend` 작업이 `== backend prometheus 다시 만들기`, `Prometheus /-/ready → 200 확인`, `== Prometheus 수집 대상` 아래에 대상별 `up`·`down`을 출력한다. 준비 상태가 200이 아니거나 컨테이너가 건강해지지 않으면 배포가 실패한다. **수집 대상이 `down`인 것은 실패가 아니다**(backend가 아직 안 떴거나 AI 서버가 꺼져 있을 수 있다). 처음 배포 직후 backend가 `down`으로 보이면 몇 분 뒤 `/targets`에서 다시 본다.
+- 배포 로그: `deploy-backend` 작업이 원본 헤더 확인과 backend → AI 확인 뒤에 `== backend prometheus`(다시 만들었는지 이유와 함께), `Prometheus /-/ready → 200 확인`, `== Prometheus 수집 대상` 아래에 대상별 `up`·`down`을 출력한다. 컨테이너가 건강해지지 않거나 준비 상태가 200이 아니면 배포가 실패한다. **수집 대상이 `down`인 것은 실패가 아니다**(backend·ai 이미지가 메트릭 경로 이전 버전이거나, AI 서버가 꺼져 있을 수 있다). 처음 배포 직후 `down`이면 몇 분 뒤 `/targets`에서 다시 본다.
 - 서버 안(SSM 접속 후):
   ```bash
   curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9090/-/ready   # 200
@@ -297,8 +304,9 @@ SSM 포트 포워딩으로 내 PC의 `localhost:9090`을 서버의 `127.0.0.1:90
    ```
    Windows Git Bash에서는 `MSYS_NO_PATHCONV=1`을 앞에 붙이고 `$PWD` 대신 `$(pwd -W)`를 쓴다.
 3. infra develop에 머지되면 `Deploy dev`가 자동으로 돌고(`deploy/dev/**` 변경), 다음 backend 배포 때 반영된다. 바로 반영하려면 Actions > **Deploy dev** > Run workflow > `backend`.
-   - 배포는 서비스를 띄우기 전에 Prometheus 컨테이너를 항상 새로 만들어 새 설정을 읽게 한다(파일 내용만 바뀐 배포에서 compose가 컨테이너를 다시 만드는지는 보장되지 않는다). 수집 데이터는 볼륨에 있어 남고, 재시작 몇 초 동안 수집이 한두 번 비는 것은 정상이다.
-   - 설정이 잘못되면 컨테이너가 건강해지지 않아 배포가 실패하고, 고친 설정으로 다시 배포하면 복구된다.
+   - 배포는 마지막으로 성공 적용한 설정의 sha256(서버의 `/opt/naeil-dev/backend/prometheus.applied.sha256`)과 새 설정을 비교한다. 다르면 Prometheus 컨테이너를 새로 만들어 새 설정을 읽게 한다(파일 내용만 바뀐 배포에서 compose가 컨테이너를 다시 만드는지는 보장되지 않는다). 설정이 같아도 컨테이너가 없거나 `running`·`healthy`가 아니면 다시 만든다. 설정이 같고 건강하면 다시 만들지 않는다.
+   - 수집 데이터는 볼륨에 있어 남고, 다시 만드는 몇 초 동안 수집이 한두 번 비는 것은 정상이다.
+   - 설정이 잘못되면 컨테이너가 건강해지지 않아 배포가 실패한다(backend·edge와 원본 헤더 확인은 이미 끝난 뒤다). 실패한 설정은 "적용됨"으로 기록되지 않으므로, 고친 설정으로 다시 배포하면 복구된다.
 4. 반영 확인: SSM 접속 후 `curl -s http://127.0.0.1:9090/api/v1/status/config`에 바뀐 내용이 있는지, 또는 `/targets`를 본다.
 
 Grafana·Alertmanager 설정처럼 backend 서버로 보낼 파일이 더 생기면: `deploy/dev/`에 파일을 만들고 `deploy/dev/backend.files`에 한 줄 더한 뒤, compose에서 `./config/<경로>`로 마운트한다. 워크플로·`deploy.sh`는 고치지 않아도 된다. `scripts/pack-service-files.sh`가 목록의 파일을 하나로 묶어 `$DEPLOY_PREFIX/files.tgz`로 올리고, 서버의 `deploy.sh`가 받아 `config/`에 푼다(서버 역할은 배포 버킷 목록을 볼 수 없어 파일 이름을 하나씩 받을 수 없다). 다만 마운트한 파일의 내용만 바뀐 배포에서는 compose가 그 컨테이너를 다시 만들지 않을 수 있으므로, 파일을 읽는 서비스가 Prometheus 말고도 생기면 `deploy.sh`에서 Prometheus처럼 `up` 전에 다시 만들게 한다.
@@ -306,7 +314,7 @@ Grafana·Alertmanager 설정처럼 backend 서버로 보낼 파일이 더 생기
 ### 알아 둘 점
 - **서버가 꺼지면 수집도 멈춘다.** 서버를 중지하는 동안(비용 절감) 데이터가 비고, 켜면 이어서 쌓인다. 볼륨은 EC2 루트 디스크에 있어 중지해도 남는다. 새 서버로 바꾸면(교체) 데이터는 사라진다.
 - AI 서버가 꺼져 있으면 `ai` 대상은 `down`이다. 배포는 실패하지 않는다.
-- backend 배포 때마다 Prometheus가 다시 시작한다(수 초).
+- Prometheus는 설정이 바뀌었을 때(또는 건강하지 않을 때)만 다시 시작한다. 메모리가 상한(256MB)에 닿으면 스왑을 쓰지 않고 컨테이너가 OOM으로 멈추고 `restart: unless-stopped`로 다시 뜬다.
 - 이미지는 Docker Hub에서 받는다. 서버가 인증 없이 받으므로 Docker Hub의 익명 pull 한도(IP당 시간당 횟수)에 걸리면 배포가 실패할 수 있다. 그때는 잠시 뒤 다시 배포한다.
 - 고정 비용이 늘지 않는다. 새 AWS 리소스 없이 기존 backend 서버의 루트 디스크(30GB) 안에서 최대 2GB를 쓴다.
 
@@ -315,8 +323,9 @@ Grafana·Alertmanager 설정처럼 backend 서버로 보낼 파일이 더 생기
 |---|---|---|
 | 배포가 `container naeil-dev-backend-prometheus-1 is unhealthy`로 실패 | `prometheus.yml` 문법 오류, 볼륨 권한·디스크 문제 | SSM 접속 후 `docker logs naeil-dev-backend-prometheus-1`. 설정 오류면 위 `promtool`로 고쳐 다시 배포 |
 | 배포가 `Prometheus /-/ready가 HTTP ... 입니다`로 실패 | 컨테이너는 떴지만 아직 준비 전이거나 포트 충돌 | `docker compose -p naeil-dev-backend ps`, 다시 배포 |
-| `/targets`에서 `backend`가 DOWN | backend가 아직 시작 중이거나 `/actuator/prometheus`가 막힘 | `docker compose -p naeil-dev-backend ps`, `/targets`의 오류 문구(`context deadline exceeded`, `404` 등)를 본다. 서버 안에서 `docker exec naeil-dev-backend-prometheus-1 wget -qO- http://backend:8080/actuator/prometheus`로 같은 경로를 직접 읽어 본다 |
-| `/targets`에서 `ai`가 DOWN | AI 서버 꺼짐, 보안 그룹, `/metrics` 미노출 | 오류 문구가 `no such host`면 내부 DNS, `connection refused`·timeout이면 AI 서버·보안 그룹을 본다 |
+| `/targets`에서 `backend`가 `sample limit exceeded`로 DOWN | 라벨에 고유값(사용자 ID·상품 ID 등)이 들어가 시계열이 폭증(`ai`도 같음) | 앱 레포에서 그 라벨을 없앤다. `prometheus.yml`의 `sample_limit`을 올리는 것은 메모리 상한(256MB)을 다시 따져 본 뒤에 한다 |
+| `/targets`에서 `backend`가 DOWN | backend가 아직 시작 중이거나, 떠 있는 이미지가 ROC-105 이전이라 `/actuator/prometheus`가 없음(404) | `docker compose -p naeil-dev-backend ps`, `/targets`의 오류 문구(`context deadline exceeded`, `404` 등)를 본다. 서버 안에서 `docker exec naeil-dev-backend-prometheus-1 wget -qO- http://backend:8080/actuator/prometheus`로 같은 경로를 직접 읽어 본다 |
+| `/targets`에서 `ai`가 DOWN | AI 서버 꺼짐, 보안 그룹, 떠 있는 ai 이미지가 ROC-81 이전이라 `/metrics`가 없음(404) | 오류 문구가 `404`면 ai를 다시 배포하고, `no such host`면 내부 DNS, `connection refused`·timeout이면 AI 서버·보안 그룹을 본다 |
 | 포트 포워딩이 `TargetNotConnected` | 서버가 꺼졌거나 SSM 에이전트 미연결 | EC2 상태 확인 |
 
 ### 되돌리기
