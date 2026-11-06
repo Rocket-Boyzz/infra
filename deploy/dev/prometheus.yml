@@ -1,0 +1,32 @@
+# Prometheus 수집 설정(공통 ADR-046). backend 서버의 backend compose가 읽는다.
+# Deploy dev의 backend 배포가 deploy/dev/backend.files에 적힌 파일과 함께 서버로 보내고, deploy.sh가 Prometheus를 다시 만든다.
+# 바꾸면 다음 backend 배포 때 반영된다(docs/deploy-dev.md "Prometheus").
+#
+# 규칙
+#   - 라벨에 사용자 ID·상품 ID·jobId·traceId 같은 고유값을 넣지 않는다(시계열이 무한히 늘어난다, ADR-046).
+#   - 이 파일에서 일부러 붙이는 라벨은 없다. Prometheus가 붙이는 job·instance만 쓴다.
+#   - 대상이 DOWN이어도 배포는 실패하지 않는다. backend가 아직 안 떴거나 AI 서버가 꺼져 있을 수 있다.
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+
+scrape_configs:
+  # Prometheus 자신.
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # backend. 같은 compose 네트워크의 서비스 이름으로 직접 읽는다.
+  # 호스트의 8080은 nginx(edge)가 X-Origin-Verify 헤더 없는 요청을 403으로 막으므로 거치지 않는다(공통 ADR-054).
+  # /actuator/prometheus는 backend가 인증 없이 허용하지만, CloudFront가 /api/*, /actuator/health만 backend로 보내므로 브라우저에서는 닿지 않는다.
+  - job_name: backend
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["backend:8080"]
+
+  # AI 서버. VPC 내부 DNS 이름으로 읽는다. AI 8000은 backend 서버 보안 그룹에서만 열려 있다(ADR-001).
+  # /metrics는 AI 서비스 토큰 검사(/ai/v1/ 경로만 대상)에 걸리지 않아 토큰 없이 읽힌다.
+  - job_name: ai
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["ai.naeil-dev.internal:8000"]
