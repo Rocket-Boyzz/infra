@@ -3,6 +3,8 @@
 # deploy-dev 워크플로가 S3에 올린 compose.yaml과 .env를 받아 서비스를 다시 띄운다.
 # 확인 주소를 주면, 띄운 컨테이너 안에서 그 주소로 요청이 가는지 확인한다(backend → AI 연결 확인).
 # backend 서버는 nginx(edge)를 항상 다시 만들고, 서버의 8080이 헤더 없이는 403, 서버 .env의 원본 비밀 값을 붙이면 200을 주는지도 확인한다(공통 ADR-054).
+# backend 서버는 추가 설정 파일 묶음(files.tgz, scripts/pack-service-files.sh가 만듦)도 받아 config/ 아래에 풀고,
+# Prometheus는 서비스를 띄우기 전에 항상 다시 만들어 새 설정을 읽게 하고, 띄운 뒤 준비 상태(/-/ready)를 확인한다(공통 ADR-046).
 #
 # 사용: deploy.sh <S3 경로> <AWS 리전> <서비스> [확인 주소]
 #   예: deploy.sh s3://naeil-dev-deploy-xxxx/dev/ai ap-northeast-2 ai
@@ -29,9 +31,38 @@ aws s3 cp --region "$region" --quiet "$s3_prefix/compose.yaml" compose.yaml
 (umask 077 && aws s3 cp --region "$region" --quiet "$s3_prefix/.env" .env)
 aws s3 rm --region "$region" --quiet "$s3_prefix/.env"
 
+# 서비스별 추가 설정 파일. 묶음을 올리는 서비스(지금은 backend)만 받는다.
+# 서버 역할은 버킷 목록을 볼 수 없어 파일 이름을 모르므로, 하나로 묶인 파일을 받아 config/에 푼다.
+# 이전 묶음에만 있던 파일이 남지 않도록 새 폴더에 푼 뒤 통째로 바꾼다. 데이터 볼륨은 건드리지 않는다.
+fetch_service_files() {
+  aws s3 cp --region "$region" --quiet "$s3_prefix/files.tgz" files.tgz
+  rm -rf config.new
+  mkdir config.new
+  tar -xzf files.tgz -C config.new --no-same-owner
+  # Prometheus 컨테이너는 root가 아닌 사용자(nobody)로 실행되므로 누구나 읽을 수 있어야 한다.
+  chmod -R a+rX config.new
+  rm -rf config
+  mv config.new config
+  rm -f files.tgz
+  echo "설정 파일: $(cd config && find . -type f | sort | paste -sd ' ' -)"
+}
+
+if [[ "$service" == "backend" ]]; then
+  fetch_service_files
+fi
+
 registry="$(grep -E '^[A-Z_]+_IMAGE=' .env | head -n 1 | cut -d= -f2 | cut -d/ -f1)"
 aws ecr get-login-password --region "$region" \
   | docker login --username AWS --password-stdin "$registry" > /dev/null
+
+# Prometheus 설정은 bind mount한 파일이다. 파일 내용만 바뀐 배포에서는 compose가 컨테이너를 다시 만드는지 보장되지 않고,
+# 설정 오류로 죽은 컨테이너가 남아 있으면 아래 up --wait이 그 컨테이너를 기다리다 실패해 고친 설정이 영영 반영되지 않는다.
+# 그래서 서비스를 띄우기 전에 항상 새 설정으로 다시 만든다. 수집 데이터는 이름 있는 볼륨에 있어 남는다.
+# 건강해질 때까지는 아래 up --wait이 기다린다.
+if [[ "$service" == "backend" ]]; then
+  echo "== $service prometheus 다시 만들기"
+  docker compose -p "$project" up -d --no-deps --force-recreate prometheus
+fi
 
 echo "== $service 배포"
 docker compose -p "$project" up -d --pull always --remove-orphans --wait --wait-timeout 300
@@ -86,6 +117,35 @@ if [[ "$service" == "backend" ]]; then
     expect_origin_ok ORIGIN_VERIFY_SECRET_NEXT
   fi
   rm -f "$header_file"
+
+  # Prometheus는 위 up --wait에서 헬스체크(/-/ready)가 통과해야 건강해진다(설정 오류로 못 뜨면 거기서 배포가 실패한다).
+  # 서버 안(127.0.0.1)에서 준비 상태를 한 번 더 확인한다. 이것만 Prometheus의 배포 성공 조건이다.
+  ready_status="$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 http://127.0.0.1:9090/-/ready || true)"
+  if [[ "$ready_status" != "200" ]]; then
+    echo "오류: Prometheus /-/ready가 HTTP $ready_status 입니다(200이어야 함)." >&2
+    exit 1
+  fi
+  echo "Prometheus /-/ready → 200 확인"
+
+  # 수집 대상 상태는 로그로만 남긴다. backend가 아직 안 떴거나 AI 서버가 꺼져 있으면 DOWN일 수 있고, 배포 실패가 아니다.
+  # 첫 수집이 끝날 때까지 최대 약 30초 기다린다. jq가 없을 수 있어 JSON에서 필요한 필드만 grep으로 뽑는다.
+  targets_json=""
+  for _ in $(seq 1 10); do
+    targets_json="$(curl -s --max-time 5 http://127.0.0.1:9090/api/v1/targets?state=active || true)"
+    if [[ -n "$targets_json" && "$targets_json" != *'"health":"unknown"'* ]]; then
+      break
+    fi
+    sleep 3
+  done
+  echo "== Prometheus 수집 대상 (DOWN이어도 배포는 실패하지 않음)"
+  # 대상 하나당 scrapePool, lastError, health 순서로 나온다.
+  # lastError에는 \"가 들어갈 수 있어 이스케이프된 따옴표까지 값으로 읽고, 줄마다 "키=값"으로 바꿔 처리한다.
+  printf '%s' "$targets_json" | grep -oE '"(scrapePool|lastError|health)":"([^"\\]|\\.)*"' |
+    sed -E 's/^"([A-Za-z]+)":"(.*)"$/\1=\2/; s/\\"/"/g' |
+    awk '{ k = substr($0, 1, index($0, "=") - 1); v = substr($0, index($0, "=") + 1) }
+         k == "scrapePool" { job = v }
+         k == "lastError" { err = v }
+         k == "health" { print "  " job ": " v ((v == "up" || err == "") ? "" : " (" err ")") }' || true
 else
   docker compose -p "$project" ps
 fi

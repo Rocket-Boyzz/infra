@@ -1,0 +1,5 @@
+# backend 서버로 compose와 함께 보내는 추가 설정 파일 목록(deploy/dev 기준 경로, 한 줄에 하나).
+# Deploy dev의 backend 배포가 이 파일들을 묶어 올리고, 서버의 deploy.sh가 /opt/naeil-dev/backend/config/ 아래에
+# 같은 경로로 풀어 둔다. compose에서는 ./config/<경로>로 마운트한다.
+# 설정 파일이 늘어나면(Grafana, Alertmanager 등) 파일을 만들고 여기에 한 줄 더하면 된다.
+prometheus.yml
