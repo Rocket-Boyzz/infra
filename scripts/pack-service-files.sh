@@ -33,6 +33,16 @@ while IFS= read -r line || [[ -n "$line" ]]; do
     echo "오류: $list_file 의 경로가 올바르지 않습니다: $line" >&2
     exit 1
   fi
+  # 심볼릭 링크는 묶음 밖의 파일을 끌어들일 수 있으므로 파일과 상위 폴더 모두 받지 않는다.
+  path_so_far="$base_dir"
+  IFS=/ read -r -a parts <<< "$line"
+  for part in "${parts[@]}"; do
+    path_so_far="$path_so_far/$part"
+    if [[ -L "$path_so_far" ]]; then
+      echo "오류: $list_file 의 경로에 심볼릭 링크가 있습니다: $line" >&2
+      exit 1
+    fi
+  done
   if [[ ! -f "$base_dir/$line" ]]; then
     echo "오류: $base_dir/$line 파일이 없습니다($list_file 에 적혀 있음)." >&2
     exit 1
