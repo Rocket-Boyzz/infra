@@ -39,6 +39,7 @@ on:
       - env/dev.*.env.example
       - scripts/write-env.sh
       - scripts/plan-deploy.sh
+      - scripts/pack-service-files.sh
       - scripts/remote-deploy.sh
       - scripts/smoke-dev.sh
       - .github/workflows/deploy-dev.yml
@@ -229,12 +230,18 @@ jobs:
 
       - name: Upload deploy files
         run: |
+          # 추가 설정 파일(Prometheus 등, ROC-141)은 deploy/dev/backend.files에 적힌 것을 묶어 올린다.
+          # 묶음이 실패하면 여기서 멈추도록 비밀값이 든 .env 업로드보다 먼저 한다(실패한 배포 뒤에 .env가 버킷에 남지 않게).
+          scripts/pack-service-files.sh backend "$RUNNER_TEMP/backend.files.tgz"
+          aws s3 cp --quiet "$RUNNER_TEMP/backend.files.tgz" "$DEPLOY_PREFIX/files.tgz"
+          rm -f "$RUNNER_TEMP/backend.files.tgz"
           aws s3 cp --quiet deploy/dev/backend.compose.yaml "$DEPLOY_PREFIX/compose.yaml"
           aws s3 cp --quiet deploy/dev/deploy.sh "$DEPLOY_PREFIX/deploy.sh"
           aws s3 cp --quiet "$RUNNER_TEMP/backend.env" "$DEPLOY_PREFIX/.env"
           rm -f "$RUNNER_TEMP/backend.env"
 
-      # backend 컨테이너 안에서 AI 서버(내부 도메인)까지 요청이 가는지, 서버의 8080이 헤더 없는 요청에 403을 주는지 함께 확인한다.
+      # backend 컨테이너 안에서 AI 서버(내부 도메인)까지 요청이 가는지, 서버의 8080이 헤더 없는 요청에 403을 주는지,
+      # Prometheus가 준비 상태(/-/ready)인지 함께 확인한다. 수집 대상이 DOWN인 것은 실패가 아니다(ADR-046).
       - name: Run deploy on backend EC2
         env:
           INSTANCE_ID: ${{ vars.BACKEND_INSTANCE_ID }}
