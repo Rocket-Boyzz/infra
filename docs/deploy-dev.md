@@ -69,6 +69,8 @@ Secrets:
 | `KAKAO_CLIENT_ID`, `KAKAO_CLIENT_SECRET` | 카카오 로그인 키(REST API 키, Client Secret). 선택(비우면 그 제공자 로그인 불가) | backend. `*_CLIENT_ID`는 프론트 빌드에도 넘김 |
 | `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET` | 네이버 로그인 키. 선택 | backend. `*_CLIENT_ID`는 프론트 빌드에도 넘김 |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | 구글 로그인 키. 선택 | backend. `*_CLIENT_ID`는 프론트 빌드에도 넘김 |
+| `NAVER_DATALAB_CLIENT_ID`, `NAVER_DATALAB_CLIENT_SECRET` | 네이버 데이터랩 쇼핑인사이트 키. 네이버 API Hub(네이버 클라우드)에서 발급한 API Key ID·API Key(ROC-226). 위 네이버 로그인 키(네이버 개발자센터)와 다른 키다. 선택(비워도 backend는 뜨고 항목이 failed(AUTH)로 처리됨) | backend |
+| `NAVER_SEARCHAD_CUSTOMER_ID`, `NAVER_SEARCHAD_API_KEY`, `NAVER_SEARCHAD_SECRET_KEY` | 네이버 검색광고 API 키(월간 검색 수, 공통 ADR-025). 선택(셋 중 하나라도 비면 월간 검색 수 조회 없이 `searchVolume`이 빈 배열) | backend |
 | `OPENAI_API_KEY` | OpenAI 키. 아직 쓰는 곳이 없으면 비워 둬도 된다 | AI |
 | `LANGSMITH_API_KEY` | LangSmith 키(ADR-019). 선택(비우면 실행 추적을 보내지 않음) | AI |
 | `ORIGIN_VERIFY_SECRET` | CloudFront가 backend 원본에 붙이는 비밀 헤더 값. `terraform output -raw origin_verify_secret`. 영문자·숫자 32~128자. **필수**: 없으면 backend 배포가 멈춘다. 등록 순서는 [CloudFront 원본 확인](#cloudfront-원본-확인-x-origin-verify) | backend |
@@ -417,6 +419,6 @@ jobs:
 - **backend가 AI를 부르는 API:** AI 서버 주소(`AI_BASE_URL`, Variable `AI_INTERNAL_URL`)와 서비스 토큰(`AI_SERVICE_TOKEN`)은 backend에 넣었다(ROC-185). 실제로 AI를 부르는 기능은 ROC-186이 배포될 때부터 동작한다. 그 전에는 backend 컨테이너 네트워크에서 AI를 직접 불러 연결을 확인한다.
 - **AI 서버의 서비스 토큰 검증:** `AI_SERVICE_TOKEN`을 AI 서버 `.env`에도 넣지만 ai 서버는 아직 읽지 않는다(ai 레포 `.env.example`에 없고 검증 코드도 없음, ai 쪽 Task 없음). ai가 검증을 넣을 때 같은 이름과 Bearer 형식을 쓰기로 했다(공통 ADR-045).
 - **소셜 로그인 콜백 화면:** frontend develop에 `/oauth/callback/*` 화면이 아직 없다. 생기면 각 제공자 콘솔에 dev 콜백 주소를 등록한다.
-- **backend의 네이버 트렌드 API 키:** 공통 ADR-025가 2026-10-30에 "backend가 호출"로 바뀌었다. backend 레포에 키 이름이 정해지면 `env/dev.backend.env.example`, `backend.compose.yaml`, 워크플로, 위 Secrets 표에 추가한다.
+- **backend의 네이버 트렌드 API 키:** 키 5개(`NAVER_DATALAB_*`, `NAVER_SEARCHAD_*`)는 목록·compose·워크플로에 연결했다(ROC-145). 값이 없으면 `write-env.sh`가 경고만 하고 건너뛴다. 실제 값은 위 Secrets 표대로 사용자가 등록해야 동작하고, 등록하기 전에는 데이터랩 항목이 failed(AUTH), 월간 검색 수는 빈 배열로 나온다.
 - **Terraform 상태 공유:** 로컬 상태 파일. 여러 명이 적용하게 되면 S3 backend로 옮긴다.
 - 정해지지 않은 결정: 스테이징·운영 환경 구분(ADR-022).
