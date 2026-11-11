@@ -7,6 +7,7 @@
 # 파일 안의 약속
 #   - 모든 규칙은 쿼리(A) → 마지막 값 하나로 줄이기(B) → 기준 비교(C)이고 C가 알림 조건이다. 쿼리는 instant로 평가 시각의 값 하나를 본다.
 #   - annotations의 $labels·$values는 Grafana가 알림이 날 때 채운다(Go 템플릿). 규칙 파일은 환경변수 치환을 하지 않아 $를 그대로 쓴다
+#     값이 없을 때(조회 결과 없음·조회 오류로 상태가 바뀔 때)도 문구를 만들므로 $values.B는 with로 감싸 비면 "(값 없음)"을 쓴다
 #     (치환하는 것은 contact-points.yaml의 $SLACK_WEBHOOK_URL 같은 수신처 파일이다. 로컬 Grafana 13.0.2에서 확인).
 #   - noDataState: 쿼리 결과가 비었을 때, execErrState: Prometheus를 못 읽는 등 평가가 실패했을 때의 처리다.
 #       NoData/Error는 각각 DatasourceNoData/DatasourceError 알림을 보낸다(templates.yaml이 한국어 안내문으로 바꾼다).
@@ -115,7 +116,7 @@ groups:
         execErrState: Error
         annotations:
           summary: 'AI 작업 실패율이 높음'
-          description: '최근 1시간에 끝난 AI 작업(끝난 작업 3건 이상) 중 실패 비율이 {{ humanizePercentage $values.B.Value }}로 기준(20%)을 넘었습니다. AI 서버 로그와 외부 API(LLM) 상태를 확인하세요.'
+          description: '최근 1시간에 끝난 AI 작업(끝난 작업 3건 이상) 중 실패 비율이 {{ with $values.B }}{{ humanizePercentage .Value }}{{ else }}(값 없음){{ end }}로 기준(20%)을 넘었습니다. AI 서버 로그와 외부 API(LLM) 상태를 확인하세요.'
         labels:
           severity: warning
         isPaused: false
@@ -159,7 +160,7 @@ groups:
         execErrState: Error
         annotations:
           summary: 'AI 서버가 401을 돌려줌 (서비스 토큰 불일치)'
-          description: '최근 5분에 AI 서버(/ai/*)가 401을 {{ printf "%.0f" $values.B.Value }}건 돌려줬습니다. backend와 AI 서버의 AI_SERVICE_TOKEN 값이 같은지 확인하세요(GitHub dev Secret, 두 서버를 모두 다시 배포).'
+          description: '최근 5분에 AI 서버(/ai/*)가 401을 {{ with $values.B }}{{ printf "%.0f" .Value }}{{ else }}(값 없음){{ end }}건 돌려줬습니다. backend와 AI 서버의 AI_SERVICE_TOKEN 값이 같은지 확인하세요(GitHub dev Secret, 두 서버를 모두 다시 배포).'
         labels:
           severity: critical
         isPaused: false
@@ -208,7 +209,7 @@ groups:
         execErrState: Error
         annotations:
           summary: '서버 CPU 사용률이 높음'
-          description: '{{ $labels.instance }} 서버의 CPU 사용률이 {{ humanizePercentage $values.B.Value }}로 10분 넘게 90%를 넘었습니다. t3.small은 CPU 크레딧이 떨어지면 성능이 크게 낮아집니다.'
+          description: '{{ $labels.instance }} 서버의 CPU 사용률이 {{ with $values.B }}{{ humanizePercentage .Value }}{{ else }}(값 없음){{ end }}로 10분 넘게 90%를 넘었습니다. t3.small은 CPU 크레딧이 떨어지면 성능이 크게 낮아집니다.'
         labels:
           severity: warning
         isPaused: false
@@ -249,7 +250,7 @@ groups:
         execErrState: Error
         annotations:
           summary: '서버 사용 가능 메모리가 부족함'
-          description: '{{ $labels.instance }} 서버의 사용 가능 메모리가 {{ printf "%.0f" $values.B.Value }}MiB로 5분 넘게 300MiB 아래입니다. 컨테이너가 메모리 부족으로 멈출 수 있습니다. docker stats로 어느 컨테이너인지 확인하세요.'
+          description: '{{ $labels.instance }} 서버의 사용 가능 메모리가 {{ with $values.B }}{{ printf "%.0f" .Value }}{{ else }}(값 없음){{ end }}MiB로 5분 넘게 300MiB 아래입니다. 컨테이너가 메모리 부족으로 멈출 수 있습니다. docker stats로 어느 컨테이너인지 확인하세요.'
         labels:
           severity: critical
         isPaused: false
@@ -290,7 +291,7 @@ groups:
         execErrState: Error
         annotations:
           summary: '서버 디스크 사용률이 높음'
-          description: '{{ $labels.instance }} 서버 루트(/) 디스크 사용률이 {{ humanizePercentage $values.B.Value }}로 85%를 넘었습니다. 오래된 도커 이미지·로그를 정리하거나 볼륨 크기를 늘려야 합니다.'
+          description: '{{ $labels.instance }} 서버 루트(/) 디스크 사용률이 {{ with $values.B }}{{ humanizePercentage .Value }}{{ else }}(값 없음){{ end }}로 85%를 넘었습니다. 오래된 도커 이미지·로그를 정리하거나 볼륨 크기를 늘려야 합니다.'
         labels:
           severity: warning
         isPaused: false
@@ -331,7 +332,7 @@ groups:
         execErrState: Error
         annotations:
           summary: '서버 스왑 사용량이 높음'
-          description: '{{ $labels.instance }} 서버가 스왑을 {{ printf "%.0f" $values.B.Value }}MiB 쓰고 있습니다(10분 넘게 200MiB 초과). 메모리가 모자라 디스크로 밀려나는 중이라 느려질 수 있습니다.'
+          description: '{{ $labels.instance }} 서버가 스왑을 {{ with $values.B }}{{ printf "%.0f" .Value }}{{ else }}(값 없음){{ end }}MiB 쓰고 있습니다(10분 넘게 200MiB 초과). 메모리가 모자라 디스크로 밀려나는 중이라 느려질 수 있습니다.'
         labels:
           severity: warning
         isPaused: false
