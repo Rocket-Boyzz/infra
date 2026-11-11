@@ -10,7 +10,10 @@
 
 backend EC2 안: prometheus(127.0.0.1:9090) ─ 15초마다 ─┬─ backend:8080/actuator/prometheus (compose 네트워크, nginx를 거치지 않음)
                                                       ├─ ai.naeil-dev.internal:8000/metrics → AI EC2
+                                                      ├─ host.docker.internal:9100 → 이 서버의 node-exporter (서버 자원)
+                                                      ├─ ai.naeil-dev.internal:9100 → AI EC2의 node-exporter (서버 자원)
                                                       └─ 자기 자신
+              grafana(127.0.0.1:3000) ─ prometheus:9090 ─ 대시보드 "API·AI", "서버 자원"
 ```
 
 CloudFront가 backend 원본 요청에 비밀 헤더 `X-Origin-Verify`를 붙이고, backend 서버의 nginx(`edge` 컨테이너)가 값이 맞을 때만 backend로 넘긴다(없거나 틀리면 403). 보안 그룹이 8080을 여는 CloudFront 접두사 목록에는 다른 사람의 CloudFront 배포도 들어 있어, 보안 그룹만으로는 우리 CloudFront에서 온 요청인지 가릴 수 없기 때문이다(공통 ADR-054, 제안). 값 설정과 적용 순서는 [CloudFront 원본 확인](#cloudfront-원본-확인-x-origin-verify)에 있다.
@@ -19,8 +22,8 @@ CloudFront가 backend 원본 요청에 비밀 헤더 `X-Origin-Verify`를 붙이
 |---|---|---|
 | 네트워크 | VPC, 퍼블릭 서브넷 2(EC2), 프라이빗 서브넷 2(RDS). NAT 없음 | `terraform/dev/network.tf` |
 | 서버 | backend EC2, AI EC2 각 1대(t3.small, Amazon Linux 2023, Docker). SSH 없이 SSM으로 접속·배포. backend 서버는 8080을 nginx(`edge`)가 받고 backend 컨테이너는 포트를 공개하지 않음 | `terraform/dev/ec2.tf`, `deploy/dev/backend.compose.yaml` |
-| 서버 간 연결 | backend → `ai.naeil-dev.internal`(VPC 내부 DNS). AI 8000은 backend 보안 그룹에서만 받음 | `terraform/dev/ec2.tf`, `network.tf` |
-| 모니터링 | backend 서버의 `prometheus` 컨테이너가 backend·AI 메트릭을 15초마다 수집(보관 15일·2GB). 화면은 서버 안 `127.0.0.1:9090`에만 열고 SSM 포트 포워딩으로 본다. Grafana·알림은 아직 없음(ROC-142·143). [Prometheus](#prometheus) | `deploy/dev/backend.compose.yaml`, `deploy/dev/prometheus.yml` |
+| 서버 간 연결 | backend → `ai.naeil-dev.internal`(VPC 내부 DNS). AI 8000과 node-exporter 9100은 backend 보안 그룹에서만 받음 | `terraform/dev/ec2.tf`, `network.tf` |
+| 모니터링 | backend 서버의 `prometheus` 컨테이너가 backend·AI 메트릭과 두 서버의 자원(node-exporter)을 15초마다 수집(보관 15일·2GB). `grafana` 컨테이너가 대시보드 2개(API·AI, 서버 자원)를 보여 준다. 두 화면(9090·3000)은 서버 안 `127.0.0.1`에만 열고 SSM 포트 포워딩으로 본다. 알림은 아직 없음(ROC-143). [Prometheus](#prometheus), [서버 자원 수집](#서버-자원-수집-node_exporter), [Grafana](#grafana) | `deploy/dev/backend.compose.yaml`, `ai.compose.yaml`, `prometheus.yml`, `grafana/` |
 | DB | RDS PostgreSQL 17(db.t4g.micro). backend 서버만 접속. Multi-AZ 없음 | `terraform/dev/rds.tf` |
 | 프론트 | S3 + CloudFront. 주소는 `naeil-market.kro.kr`(화면·API), `api.naeil-market.kro.kr`(API만), CloudFront 기본 도메인 | `terraform/dev/frontend.tf`, `domain.tf` |
 | 상품 이미지 | S3(비공개). backend가 서버 IAM 역할로 올리고 지우며, 브라우저는 CloudFront `/product-images/*`로 받음 | `terraform/dev/images.tf` |
@@ -75,6 +78,7 @@ Secrets:
 | `LANGSMITH_API_KEY` | LangSmith 키(ADR-019). 선택(비우면 실행 추적을 보내지 않음) | AI |
 | `ORIGIN_VERIFY_SECRET` | CloudFront가 backend 원본에 붙이는 비밀 헤더 값. `terraform output -raw origin_verify_secret`. 영문자·숫자 32~128자. **필수**: 없으면 backend 배포가 멈춘다. 등록 순서는 [CloudFront 원본 확인](#cloudfront-원본-확인-x-origin-verify) | backend |
 | `ORIGIN_VERIFY_SECRET_NEXT` | 위 값을 교체할 때만 쓰는 새 값. 평소에는 만들지 않는다(없거나 비면 `ORIGIN_VERIFY_SECRET`과 같게 취급) | backend |
+| `GRAFANA_ADMIN_PASSWORD` | Grafana 관리자(`admin`) 비밀번호. `openssl rand -base64 24` 결과. 12~128자, 영문자·숫자와 `+ / = . _ -` 만(따옴표·`$`·`#`·공백은 `.env`를 깨뜨려 배포가 거절한다). **필수**: 없으면 backend 배포가 멈춘다. 등록 순서와 바꾸는 방법은 [Grafana](#grafana) | backend |
 | `AI_SERVICE_TOKEN` | backend → AI 서버 서비스 토큰(공통 ADR-034). 두 서버에 같은 값을 넣는다. `openssl rand -base64 48` 결과. 선택: 비우면 backend가 Authorization 헤더 없이 부른다. AI 서버는 아직 이 값을 검증하지 않는다 | backend, AI |
 | `APP_REPOS_TOKEN` | backend·ai·frontend 저장소 Contents 읽기 권한만 준 fine-grained 토큰(비공개 저장소 checkout용) | 워크플로 |
 
@@ -182,9 +186,9 @@ terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocke
 
 - 값이 없으면 compose와 `scripts/write-env.sh`가 실패한다. 검사가 빠진 채로 열리지 않는다.
 - `edge`는 접근 로그를 남기지 않는다. 요청 로그는 backend가 남긴다.
-- 로컬에서 backend compose를 확인할 때는 이미지 변수와 함께 더미 값도 준다. 값이 없으면 `config`도 실패한다(의도한 동작).
+- 로컬에서 backend compose를 확인할 때는 이미지 변수와 함께 더미 값도 준다(`GRAFANA_ADMIN_PASSWORD`도 필수다). 값이 없으면 `config`도 실패한다(의도한 동작).
   ```bash
-  BACKEND_IMAGE=check ORIGIN_VERIFY_SECRET=dummydummydummydummydummydummy00 docker compose -f deploy/dev/backend.compose.yaml config
+  BACKEND_IMAGE=check ORIGIN_VERIFY_SECRET=dummydummydummydummydummydummy00 GRAFANA_ADMIN_PASSWORD=dummydummydummy docker compose -f deploy/dev/backend.compose.yaml config
   ```
 - backend 배포 때마다 `deploy.sh`가 `edge`를 새 설정으로 다시 만든다(값만 바뀐 배포에서도 낡은 값이 남지 않게). backend도 매번 다시 만들어지므로 추가 중단은 짧다.
 - 서버에서 `docker compose config`를 실행하면 nginx 설정에 들어간 값이 그대로 출력된다. 화면을 공유하거나 로그에 붙이지 않는다.
@@ -253,14 +257,14 @@ terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocke
 infra 변경(ROC-204)을 되돌려(revert) 머지하고 backend를 배포한다. backend 컨테이너가 다시 8080을 직접 공개하고 `edge`는 `--remove-orphans`로 지워진다. CloudFront의 헤더와 Secret은 남아 있어도 backend가 무시하므로 급하지 않으면 그대로 둔다. 되돌린 동안에는 다른 사람의 CloudFront 배포로 backend에 닿는 길이 다시 열린다.
 
 ## Prometheus
-(ROC-141, 공통 ADR-046 제안) dev에는 Prometheus만 둔다. backend 서버의 backend compose에 `prometheus` 서비스를 더해 backend·AI 메트릭을 모은다. 새 서버·보안 그룹·IAM·CloudFront 변경은 없다. Grafana와 알림(Alertmanager)은 범위 밖이다(ROC-142·143).
+(ROC-141, 공통 ADR-046 제안) backend 서버의 backend compose에 `prometheus` 서비스를 더해 backend·AI 메트릭을 모은다. 새 서버·IAM·CloudFront 변경은 없다. 대시보드(Grafana)는 [Grafana](#grafana), 서버 자원 수집(ROC-142)은 [서버 자원 수집](#서버-자원-수집-node_exporter)에 있고, 알림(Alertmanager)은 범위 밖이다(ROC-143).
 
 | 항목 | 내용 |
 |---|---|
 | 이미지 | Docker Hub 공식 `prom/prometheus`를 정확한 버전으로 고정(`backend.compose.yaml`) |
 | 자원 | 컨테이너 메모리 상한 256MB, 스왑 추가 사용 없음(`memswap_limit: 256m`), Go 메모리 목표 200MiB(`GOMEMLIMIT`). backend 컨테이너의 메모리 설정은 바꾸지 않았다(첫 배포 뒤 아래 명령으로 측정) |
-| 수집 대상 | `backend` → `http://backend:8080/actuator/prometheus`(같은 compose 네트워크, nginx `edge`를 거치지 않음), `ai` → `http://ai.naeil-dev.internal:8000/metrics`, `prometheus`(자기 자신) |
-| 시계열 상한 | job마다 `sample_limit`(backend 20000, ai·prometheus 5000). 고유값 라벨을 실수로 넣어 시계열이 폭증해도 메모리 상한을 지키려는 안전장치다. 넘으면 그 수집이 버려지고 `/targets`에 `sample limit exceeded`로 DOWN이 보인다 |
+| 수집 대상 | `backend` → `http://backend:8080/actuator/prometheus`(같은 compose 네트워크, nginx `edge`를 거치지 않음), `ai` → `http://ai.naeil-dev.internal:8000/metrics`, `node`(두 서버의 node-exporter, `instance` 라벨이 `backend`·`ai`), `prometheus`(자기 자신) |
+| 시계열 상한 | job마다 `sample_limit`(backend 20000, ai·prometheus 5000, node 2000). 고유값 라벨을 실수로 넣어 시계열이 폭증해도 메모리 상한을 지키려는 안전장치다. 넘으면 그 수집이 버려지고 `/targets`에 `sample limit exceeded`로 DOWN이 보인다 |
 | 대상 쪽 조건 | 서버에 떠 있는 이미지가 메트릭 경로를 낼 때만 UP이다. `backend`는 backend 레포 ROC-105 이후 이미지, `ai`는 ai 레포 ROC-81(2026-10-30 병합) 이후 이미지로 다시 배포돼야 한다. 그전 이미지는 `/actuator/prometheus`·`/metrics`가 없어 404로 DOWN이다(배포 실패 아님) |
 | 주기·보관 | 15초마다 수집. 15일 또는 2GB 중 먼저 닿는 쪽에서 지움. 데이터는 이름 있는 볼륨 `naeil-dev-backend_prometheus_data`라 재배포·재시작·컨테이너 재생성에도 남는다 |
 | 화면 | 서버 안 `127.0.0.1:9090`에만 연다. 인증이 없으므로 서버 밖으로 열지 않는다. 관리 API·`/-/reload`(lifecycle)는 꺼져 있다 |
@@ -271,7 +275,7 @@ backend 서버 8080은 `edge`가 헤더 없는 요청을 403으로 막지만(공
 
 반대로 `edge`는 헤더가 맞아도 `/actuator/prometheus`를 404로 막는다(방어 계층). CloudFront 동작을 넓히거나 비밀 헤더가 새도 메트릭이 서버 밖으로 나가지 않게 하려는 것이고, `/actuator/health`와 `/api/*`는 그대로 backend로 간다.
 
-배포 순서: `deploy.sh`는 backend·edge를 먼저 띄우고 원본 헤더 확인(403/200)과 backend → AI 확인까지 마친 뒤 **맨 마지막에** Prometheus를 띄운다. Prometheus 문제로 배포가 실패해도 backend와 `edge`는 이미 새 상태이고 원본 헤더 확인은 끝난 뒤다.
+배포 순서: `deploy.sh`는 backend·edge를 먼저 띄우고 원본 헤더 확인(403/200)과 backend → AI 확인까지 마친 뒤 **맨 마지막에** node-exporter → Prometheus → Grafana 순서로 띄운다. 모니터링 문제로 배포가 실패해도 backend와 `edge`는 이미 새 상태이고 원본 헤더 확인은 끝난 뒤다. 한 단계가 실패해도 나머지 단계는 계속하고, 모두 끝난 뒤 실패한 단계 이름을 알리며 배포를 실패로 끝낸다.
 
 ### 보는 방법
 SSM 포트 포워딩으로 내 PC의 `localhost:9090`을 서버의 `127.0.0.1:9090`에 연결한다. SSH와 외부 포트는 쓰지 않는다.
@@ -283,20 +287,20 @@ SSM 포트 포워딩으로 내 PC의 `localhost:9090`을 서버의 `127.0.0.1:90
      --document-name AWS-StartPortForwardingSession \
      --parameters portNumber=9090,localPortNumber=9090
    ```
-3. 브라우저에서 `http://localhost:9090/targets`를 연다. 대상 3개(`prometheus`, `backend`, `ai`)의 상태를 본다. `prometheus`는 항상 `UP`이고, `backend`·`ai`는 위 "대상 쪽 조건"을 만족하는 이미지가 떠 있어야 `UP`이다(아니면 404로 `DOWN`). 쿼리는 `http://localhost:9090/graph`에서 한다(예: `up`).
+3. 브라우저에서 `http://localhost:9090/targets`를 연다. 대상 5개(`prometheus`, `backend`, `ai`, `node`의 `backend`·`ai`)의 상태를 본다. `prometheus`는 항상 `UP`이고, `backend`·`ai`는 위 "대상 쪽 조건"을 만족하는 이미지가 떠 있어야 `UP`이다(아니면 404로 `DOWN`). `node`는 두 서버의 node-exporter가 떠 있으면 `UP`이다. 쿼리는 `http://localhost:9090/graph`에서 한다(예: `up`).
    - 내 PC의 9090이 이미 쓰이고 있으면 `localPortNumber=19090`처럼 바꾸고 `http://localhost:19090`으로 연다.
 
 ### 확인
-- 배포 로그: `deploy-backend` 작업이 원본 헤더 확인과 backend → AI 확인 뒤에 `== backend prometheus`(다시 만들었는지 이유와 함께), `Prometheus /-/ready → 200 확인`, `== Prometheus 수집 대상` 아래에 대상별 `up`·`down`을 출력한다. 컨테이너가 건강해지지 않거나 준비 상태가 200이 아니면 배포가 실패한다. **수집 대상이 `down`인 것은 실패가 아니다**(backend·ai 이미지가 메트릭 경로 이전 버전이거나, AI 서버가 꺼져 있을 수 있다). 처음 배포 직후 `down`이면 몇 분 뒤 `/targets`에서 다시 본다.
+- 배포 로그: `deploy-backend` 작업이 원본 헤더 확인과 backend → AI 확인 뒤에 `== backend node-exporter`, `== backend prometheus`(다시 만들었는지 이유와 함께), `Prometheus /-/ready → 200 확인`, `== Prometheus 수집 대상` 아래에 대상별 `up`·`down`을 출력하고, 이어서 `== backend grafana`와 `Grafana /api/health → 200 확인`을 출력한다. 컨테이너가 건강해지지 않거나 준비 상태가 200이 아니면 배포가 실패한다. **수집 대상이 `down`인 것은 실패가 아니다**(backend·ai 이미지가 메트릭 경로 이전 버전이거나, AI 서버가 꺼져 있을 수 있다). 처음 배포 직후 `down`이면 몇 분 뒤 `/targets`에서 다시 본다.
 - 서버 안(SSM 접속 후):
   ```bash
   curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9090/-/ready   # 200
-  docker compose -p naeil-dev-backend ps                                    # backend·edge·prometheus 모두 healthy
-  docker stats --no-stream                                                  # prometheus의 MEM USAGE가 256MiB 상한 안인지
+  docker compose -p naeil-dev-backend ps                                    # backend·edge·prometheus·grafana·node-exporter 모두 healthy
+  docker stats --no-stream                                                  # prometheus의 MEM USAGE가 256MiB 상한 안인지(grafana는 320MiB, node-exporter는 48MiB)
   free -m                                                                   # 서버 전체 메모리·스왑(Swap used가 계속 늘면 메모리 부족)
   docker exec naeil-dev-backend-prometheus-1 du -sh /prometheus             # 보관 데이터 크기(2GB 상한)
   ```
-- 첫 배포 뒤 `docker stats`와 `free -m` 값을 보고 backend·Prometheus 메모리 설정이 적절한지 판단한다. t3.small(2GB)에 스왑 2GB 구성이라 backend·nginx·Prometheus가 함께 돈다.
+- 첫 배포 뒤 `docker stats`와 `free -m` 값을 보고 backend·Prometheus·Grafana 메모리 설정이 적절한지 판단한다. t3.small(2GB)에 스왑 2GB 구성이라 backend·nginx·Prometheus·Grafana·node-exporter가 함께 돈다([메모리 예산](#메모리-예산)).
 
 ### 설정 바꾸는 법
 1. `deploy/dev/prometheus.yml`을 고친다. 수집 대상 추가, 주기 변경 등.
@@ -311,11 +315,11 @@ SSM 포트 포워딩으로 내 PC의 `localhost:9090`을 서버의 `127.0.0.1:90
    - 설정이 잘못되면 컨테이너가 건강해지지 않아 배포가 실패한다(backend·edge와 원본 헤더 확인은 이미 끝난 뒤다). 실패한 설정은 "적용됨"으로 기록되지 않으므로, 고친 설정으로 다시 배포하면 복구된다.
 4. 반영 확인: SSM 접속 후 `curl -s http://127.0.0.1:9090/api/v1/status/config`에 바뀐 내용이 있는지, 또는 `/targets`를 본다.
 
-Grafana·Alertmanager 설정처럼 backend 서버로 보낼 파일이 더 생기면: `deploy/dev/`에 파일을 만들고 `deploy/dev/backend.files`에 한 줄 더한 뒤, compose에서 `./config/<경로>`로 마운트한다. 워크플로·`deploy.sh`는 고치지 않아도 된다. `scripts/pack-service-files.sh`가 목록의 파일을 하나로 묶어 `$DEPLOY_PREFIX/files.tgz`로 올리고, 서버의 `deploy.sh`가 받아 `config/`에 푼다(서버 역할은 배포 버킷 목록을 볼 수 없어 파일 이름을 하나씩 받을 수 없다). 다만 마운트한 파일의 내용만 바뀐 배포에서는 compose가 그 컨테이너를 다시 만들지 않을 수 있으므로, 파일을 읽는 서비스가 Prometheus 말고도 생기면 `deploy.sh`에서 Prometheus처럼 `up` 전에 다시 만들게 한다.
+Alertmanager 설정처럼 backend 서버로 보낼 파일이 더 생기면: `deploy/dev/`에 파일을 만들고 `deploy/dev/backend.files`에 한 줄 더한 뒤, compose에서 `./config/<경로>`로 마운트한다. 워크플로는 고치지 않아도 된다. `scripts/pack-service-files.sh`가 목록의 파일을 하나로 묶어 `$DEPLOY_PREFIX/files.tgz`로 올리고, 서버의 `deploy.sh`가 받아 `config/`에 푼다(서버 역할은 배포 버킷 목록을 볼 수 없어 파일 이름을 하나씩 받을 수 없다). 다만 `config/`는 배포마다 새 폴더로 바뀌고 마운트한 파일의 내용만 바뀐 배포에서는 compose가 그 컨테이너를 다시 만들지 않을 수 있으므로, 파일을 읽는 서비스가 Prometheus·Grafana 말고도 생기면 `deploy.sh`에서 `up_with_config`로 설정 해시가 바뀌었을 때 다시 만들게 한다(Grafana는 `config/grafana/` 아래 파일 전체의 해시를 쓴다).
 
 ### 알아 둘 점
 - **서버가 꺼지면 수집도 멈춘다.** 서버를 중지하는 동안(비용 절감) 데이터가 비고, 켜면 이어서 쌓인다. 볼륨은 EC2 루트 디스크에 있어 중지해도 남는다. 새 서버로 바꾸면(교체) 데이터는 사라진다.
-- AI 서버가 꺼져 있으면 `ai` 대상은 `down`이다. 배포는 실패하지 않는다.
+- AI 서버가 꺼져 있으면 `ai` 대상과 `node`의 `ai`는 `down`이다. 배포는 실패하지 않는다.
 - Prometheus는 설정이 바뀌었을 때(또는 건강하지 않을 때)만 다시 시작한다. 메모리가 상한(256MB)에 닿으면 스왑을 쓰지 않고 컨테이너가 OOM으로 멈추고 `restart: unless-stopped`로 다시 뜬다.
 - 이미지는 Docker Hub에서 받는다. 서버가 인증 없이 받으므로 Docker Hub의 익명 pull 한도(IP당 시간당 횟수)에 걸리면 배포가 실패할 수 있다. 그때는 잠시 뒤 다시 배포한다.
 - 고정 비용이 늘지 않는다. 새 AWS 리소스 없이 기존 backend 서버의 루트 디스크(30GB) 안에서 최대 2GB를 쓴다.
@@ -327,11 +331,167 @@ Grafana·Alertmanager 설정처럼 backend 서버로 보낼 파일이 더 생기
 | 배포가 `Prometheus /-/ready가 HTTP ... 입니다`로 실패 | 컨테이너는 떴지만 아직 준비 전이거나 포트 충돌 | `docker compose -p naeil-dev-backend ps`, 다시 배포 |
 | `/targets`에서 `backend`가 `sample limit exceeded`로 DOWN | 라벨에 고유값(사용자 ID·상품 ID 등)이 들어가 시계열이 폭증(`ai`도 같음) | 앱 레포에서 그 라벨을 없앤다. `prometheus.yml`의 `sample_limit`을 올리는 것은 메모리 상한(256MB)을 다시 따져 본 뒤에 한다 |
 | `/targets`에서 `backend`가 DOWN | backend가 아직 시작 중이거나, 떠 있는 이미지가 ROC-105 이전이라 `/actuator/prometheus`가 없음(404) | `docker compose -p naeil-dev-backend ps`, `/targets`의 오류 문구(`context deadline exceeded`, `404` 등)를 본다. 서버 안에서 `docker exec naeil-dev-backend-prometheus-1 wget -qO- http://backend:8080/actuator/prometheus`로 같은 경로를 직접 읽어 본다 |
+| `/targets`에서 `node`의 `ai`가 DOWN | AI 서버 꺼짐, 보안 그룹에 9100 규칙이 없음(Terraform apply 전), AI 서버에 node-exporter가 없음 | 오류가 timeout이면 `terraform apply`(아래 "서버 자원 수집")와 AI 서버 배포를 확인한다 |
 | `/targets`에서 `ai`가 DOWN | AI 서버 꺼짐, 보안 그룹, 떠 있는 ai 이미지가 ROC-81 이전이라 `/metrics`가 없음(404) | 오류 문구가 `404`면 ai를 다시 배포하고, `no such host`면 내부 DNS, `connection refused`·timeout이면 AI 서버·보안 그룹을 본다 |
 | 포트 포워딩이 `TargetNotConnected` | 서버가 꺼졌거나 SSM 에이전트 미연결 | EC2 상태 확인 |
 
 ### 되돌리기
 infra 변경(ROC-141)을 되돌려(revert) 머지하고 backend를 배포한다. `--remove-orphans`가 `prometheus` 컨테이너를 지운다. 데이터 볼륨은 남으므로 완전히 지우려면 서버에서 `docker volume rm naeil-dev-backend_prometheus_data`를 실행한다. S3의 `dev/backend/files.tgz`와 서버의 `/opt/naeil-dev/backend/config/`는 남아도 영향이 없다.
+
+## 서버 자원 수집 (node_exporter)
+(ROC-142) 두 서버의 CPU·메모리·스왑·디스크·네트워크를 Prometheus가 읽게 한다. 두 서버의 compose에 `node-exporter` 서비스를 더했다(`prom/node-exporter`를 정확한 버전으로 고정). 새 서버·IAM은 없고, 보안 그룹 규칙 하나만 늘었다.
+
+| 항목 | 내용 |
+|---|---|
+| 자원 | 컨테이너 메모리 상한 48MB, 스왑 없음, Go 메모리 목표 38MiB. 평소 7~20MB를 쓴다 |
+| 수집기 | `cpu`, `meminfo`, `filesystem`, `diskstats`, `netdev`, `loadavg`, `stat`, `time`, `uname`만 켠다. 나머지 수집기와 exporter 자신의 메트릭(`go_*`)은 끈다. 가상 인터페이스(`docker0`·`veth*`·`br-*`)와 tmpfs는 뺀다 |
+| 시계열 | 서버당 수백 개(로컬 Docker Desktop VM, CPU 22개·파일시스템 54개에서 679개). `prometheus.yml`의 `node` job `sample_limit`은 2000이다 |
+| 네트워크 방식 | 두 서버 모두 **호스트 네트워크**(`network_mode: host`)다. compose 네트워크(브리지)에 두면 컨테이너 안의 `eth0`만 보여 서버의 실제 네트워크 사용량이 틀리게 나오기 때문이다. 호스트의 `/`를 읽기 전용으로 마운트(`/:/host:ro,rslave`)하고 `pid: host`로 서버 기준 디스크 목록을 읽는다 |
+| backend 서버에서 읽는 길 | 호스트 네트워크라 포트를 공개하는 것이 아니라 호스트의 모든 인터페이스에 9100이 열린다. backend 서버의 보안 그룹에는 9100 규칙이 없어 서버 밖에서는 닿지 않는다. compose 네트워크의 Prometheus는 `extra_hosts`의 `host.docker.internal:host-gateway`로 호스트의 9100을 읽는다 |
+| AI 서버에서 읽는 길 | Prometheus가 `ai.naeil-dev.internal:9100`을 읽는다. AI 보안 그룹이 **backend 보안 그룹에서 오는 9100만** 연다(`terraform/dev/network.tf`의 `ai_node_exporter_from_backend`). 외부·다른 서버에는 열지 않는다(ADR-001) |
+| 배포 | 각 서버의 `deploy.sh`가 서비스(backend 또는 ai)를 먼저 띄우고 확인을 마친 뒤 node-exporter를 띄운다. `127.0.0.1:9100/metrics`가 200이어야 한다 |
+
+### 적용 순서
+1. 보안 그룹 규칙을 만든다(사용자가 실행). plan은 규칙 1개 추가, 변경·삭제 0개다.
+   ```bash
+   cd terraform/dev
+   terraform plan
+   terraform apply
+   ```
+   apply 전에 배포가 먼저 돌면 `node`의 `ai` 대상이 timeout으로 `down`일 뿐 배포는 실패하지 않는다. apply 뒤 몇 분 안에 `up`이 된다.
+2. infra 변경을 develop에 병합하고 `Deploy dev`를 `all`로 실행한다(AI → backend 순서로 배포된다).
+3. `/targets`에서 `node`의 `backend`·`ai`가 `UP`인지 본다([Prometheus 보는 방법](#보는-방법)).
+
+### 알아 둘 점
+- AI 서버의 node-exporter가 뜨지 않으면 `deploy-ai`가 실패하고, `deploy-backend`는 건너뛴다(앞 작업이 실패하면 backend 배포를 시작하지 않는 기존 규칙). 이때는 Actions > **Deploy dev** > Run workflow에서 서비스를 `backend`로 골라 다시 실행하면 backend는 배포된다.
+- 로컬 Docker Desktop(Windows·Mac)에서는 `rslave` 마운트가 거절되고(`path / is mounted on / but it is not a shared or slave mount`) `host-gateway`가 서버 VM이 아니라 내 PC를 가리킨다. 서버(Amazon Linux)에서는 이 구성이 맞다. 로컬에서 확인하려면 [Grafana 설정 바꾸는 법](#설정-바꾸는-법-1)의 방법으로 `rslave`를 뺀 복사본을 쓴다.
+- node-exporter 이미지는 Docker Hub에서 받는다(Prometheus와 같은 익명 pull 한도).
+
+### 되돌리기
+infra 변경(ROC-142)을 되돌려 머지하고 두 서버를 배포한다. `--remove-orphans`가 `node-exporter` 컨테이너를 지운다. 보안 그룹 규칙은 `terraform apply`로 지워진다(남아 있어도 영향은 없다).
+
+## Grafana
+(ROC-142) backend 서버의 backend compose에 `grafana` 서비스를 더해 Prometheus 데이터를 대시보드로 본다. 같은 서버에 두므로 **추가 고정 비용은 없다**(새 EC2·보안 그룹·CloudFront·nginx 변경 없음). 접근은 Prometheus와 같이 SSM 포트 포워딩뿐이다(공통 ADR-031·046·054 유지). 메모리는 ADR-046이 "Grafana를 들이면 같은 서버에 둘 수 있는지 다시 본다"고 한 대로 [메모리 예산](#메모리-예산)에서 따졌다.
+
+| 항목 | 내용 |
+|---|---|
+| 이미지 | Docker Hub 공식 `grafana/grafana-oss`를 정확한 버전으로 고정(`backend.compose.yaml`). 디스크에 약 1.5GB를 쓴다(루트 디스크 30GB 안) |
+| 자원 | 메모리 상한 320MB, 스왑 없음(`memswap_limit`), Go 메모리 목표 256MiB. 로컬에서 대시보드 2개를 올리고 유휴로 약 160MiB를 썼다 |
+| 화면 | 서버 안 `127.0.0.1:3000`에만 연다. 서버 밖으로 열지 않는다 |
+| 로그인 | 사용자 `admin`, 비밀번호는 Secret `GRAFANA_ADMIN_PASSWORD`. 익명 접근·회원가입·조직 만들기는 꺼져 있다. 로그인에 5번 연속 실패하면 그 사용자는 몇 분 동안 잠긴다 |
+| 외부 호출 | 없다. 사용 통계·업데이트 확인·뉴스·Gravatar·외부 스냅샷·플러그인 자동 설치를 모두 껐다 |
+| 데이터소스 | `Prometheus`(`http://prometheus:9090`, uid `prometheus`)가 파일로 등록된다. 화면에서 고칠 수 없다 |
+| 대시보드 | 폴더 **내일의 장**에 2개: `API·AI`(홈), `서버 자원`. JSON 파일이라 화면에서 고친 내용은 저장되지 않는다 |
+| 설정 파일 | `deploy/dev/grafana/` 아래(`provisioning/`, `dashboards/`). `deploy/dev/backend.files`에 적혀 있어 backend 배포 때 서버의 `/opt/naeil-dev/backend/config/grafana/`로 간다 |
+| 데이터 | 이름 있는 볼륨 `naeil-dev-backend_grafana_data`(사용자·설정). 재배포·재시작·컨테이너 재생성에도 남는다. `docker compose down -v`는 지운다 |
+
+### 처음 켜기 (순서)
+1. **Secret을 먼저 등록한다**(사용자가 실행). 이 Secret이 없으면 backend 배포가 `Write .env` 단계에서 멈춘다. 값은 화면에 찍지 않는다.
+   ```bash
+   openssl rand -base64 24 | gh secret set GRAFANA_ADMIN_PASSWORD --env dev -R Rocket-Boyzz/infra
+   ```
+   값은 비밀번호 관리자에 따로 적어 둔다(Secret은 다시 읽을 수 없다).
+2. [서버 자원 수집의 적용 순서](#적용-순서) 1번(`terraform apply`)을 한다.
+3. infra 변경을 develop에 병합한다. Secret을 등록하기 전에 병합하면 develop push로 `Deploy dev`가 자동으로 돌고, `deploy-ai`는 성공하지만 `deploy-backend`가 `오류: 필수 키가 비어 있습니다: GRAFANA_ADMIN_PASSWORD`로 멈춘다(서버는 바뀌지 않는다). Secret을 등록한 뒤 다시 실행하면 된다.
+4. 배포 로그에서 `== backend grafana`와 `Grafana /api/health → 200 확인`을 본다. `경고: Grafana 프로비저닝 오류 로그가 있습니다`가 나오면 아래 문제 해결을 본다.
+
+### 보는 방법
+Prometheus와 같다. SSM 포트 포워딩으로 내 PC의 `localhost:3000`을 서버의 `127.0.0.1:3000`에 연결한다([Session Manager 플러그인 설치와 인스턴스 ID는 Prometheus 보는 방법](#보는-방법)).
+
+```bash
+aws ssm start-session --target <BACKEND_INSTANCE_ID> --region ap-northeast-2 \
+  --document-name AWS-StartPortForwardingSession \
+  --parameters portNumber=3000,localPortNumber=3000
+```
+
+브라우저에서 `http://localhost:3000`을 열고 `admin`과 Secret의 비밀번호로 로그인한다. 처음 화면이 `API·AI` 대시보드이고, 왼쪽 메뉴의 Dashboards > **내일의 장** 폴더에 두 대시보드가 있다. 내 PC의 3000이 이미 쓰이면 `localPortNumber=13000`처럼 바꾸고 `http://localhost:13000`으로 연다. Prometheus(9090)와 함께 보려면 터미널을 하나 더 열어 `portNumber=9090,localPortNumber=9090` 포워딩을 따로 연다.
+
+### 대시보드 구성
+데이터가 없을 때(해당 이미지가 메트릭을 아직 내지 않거나 서버가 꺼졌을 때)는 패널이 `No data`·`요청 없음`으로 보이고 오류는 아니다. 쿼리는 모두 dev Prometheus에서 확인한 것을 쓴다. 시간 범위 기본값은 최근 3시간, 새로고침 30초다.
+
+| 대시보드 | 구역 | 패널 |
+|---|---|---|
+| **API·AI** (`naeil-api-ai`) | 한눈에 보기 | 수집 대상 상태(UP/DOWN), backend 초당 요청·5xx 오류율·3초 안에 끝난 요청 비율·처리 중 요청, AI 초당 요청·5xx 오류율·401(최근 1시간)·실행 중 작업·작업 실패율, backend JVM 힙 |
+| | backend API | API별 초당 요청, 상태 코드별 초당 요청, 오류율(4xx·5xx), 3초 안에 끝난 요청 비율, 처리 중 요청, API별 평균·최대 응답 시간, 오류가 난 API 표(최근 1시간) |
+| | backend ↔ AI 접수 수 | backend가 받은 요청과 AI가 접수한 요청 비교(1차 분석·인사이트·소개글 초안, 최근 1시간) |
+| | backend JVM·DB | JVM 힙 메모리, DB 커넥션 풀(HikariCP), backend CPU 사용률 |
+| | AI 서버 | AI 요청(경로·상태별), 5xx 오류율, 요청 p95 응답 시간, 작업 결과(최근 1시간), 작업 실패율, 작업 p95 처리 시간, 실행 중 작업 |
+| **서버 자원** (`naeil-server`) | 한눈에 보기 | CPU 사용률, 메모리 사용률, 디스크 사용률(`/`), 로드, 부팅 후 시간 |
+| | CPU | 사용률, 사용 내역(user·system·iowait·steal), 로드 평균 |
+| | 메모리 | 사용·가용, 사용률, 스왑 사용량 |
+| | 디스크 | 사용률(`/`), 남은 용량, I/O 처리량, IOPS, 사용 시간 비율 |
+| | 네트워크 | 수신·송신, 오류·버려진 패킷 |
+
+- `서버 자원`은 위쪽 **서버** 선택(`backend`·`ai`, 여러 개 선택 가능)으로 서버를 고른다. 값은 `prometheus.yml`의 `node` job `instance` 라벨이다.
+- 색 기준(오류율 1%·5%, 3초 안 비율 90%·99%, CPU 70%·90% 등)은 임의 값이다. 팀 목표가 정해지면 JSON의 `thresholds`를 고친다.
+- p95 응답 시간은 AI 서버만 있다. backend는 p95를 내지 않고 평균·최대와 3초 안 비율을 쓴다(공통 ADR-056).
+- 3초 안 비율은 backend 이미지가 SLO 구간(`le="3.0"`)을 내는 버전(ROC-105 이후)일 때만 나온다.
+
+### 설정 바꾸는 법
+1. `deploy/dev/grafana/` 아래 파일을 고친다. 대시보드는 `dashboards/*.json`이다. Grafana 화면에서 패널을 고친 뒤 대시보드 설정(톱니바퀴) > JSON Model 내용을 복사해 파일에 붙이는 방식이 쉽다. 데이터소스 uid는 `prometheus`로 둔다. 새 파일을 만들면 `deploy/dev/backend.files`에 한 줄을 더한다.
+2. PR 전에 확인한다. JSON 문법은 `python3 -m json.tool deploy/dev/grafana/dashboards/api-ai.json > /dev/null`, 묶음 확인은 `scripts/pack-service-files.sh backend /tmp/backend.files.tgz`다.
+3. (선택) 로컬 Docker에서 Grafana와 Prometheus만 잠깐 띄워 프로비저닝 오류와 쿼리 오류를 본다. 로컬에서는 `rslave`와 `host-gateway`가 안 맞으므로 복사본을 고쳐 쓴다.
+   ```bash
+   T=$(mktemp -d) && mkdir "$T/config"
+   scripts/pack-service-files.sh backend "$T/files.tgz" && tar -xzf "$T/files.tgz" -C "$T/config"
+   sed 's#:ro,rslave#:ro#' deploy/dev/backend.compose.yaml > "$T/compose.yaml"
+   printf 'BACKEND_IMAGE=check\nORIGIN_VERIFY_SECRET=checkcheckcheckcheckcheckcheck00\nGRAFANA_ADMIN_PASSWORD=localtestpassword\n' > "$T/.env"
+   (cd "$T" && docker compose -p grafana-check up -d --no-deps --wait grafana prometheus)
+   # http://localhost:3000 (admin / localtestpassword). 끝나면 지운다.
+   (cd "$T" && docker compose -p grafana-check down -v)
+   ```
+4. infra develop에 병합되면 `Deploy dev`가 자동으로 돌고(`deploy/dev/**` 변경) 다음 backend 배포 때 반영된다. 바로 반영하려면 Actions > **Deploy dev** > Run workflow > `backend`.
+   - 배포는 마지막으로 성공 적용한 설정(`config/grafana/` 아래 파일 전체)의 sha256(서버의 `/opt/naeil-dev/backend/grafana.applied.sha256`)과 새 설정을 비교한다. 다르면 Grafana를 다시 만든다(몇 초 동안 화면이 끊긴다. 사용자·설정은 볼륨에 남는다). 같고 컨테이너가 건강하면 다시 만들지 않는다. 컨테이너가 없거나 건강하지 않으면 설정이 같아도 다시 만든다.
+   - 설정이 잘못되면 컨테이너가 건강해지지 않거나 `/api/health`가 200이 아니어서 배포가 실패한다(backend·edge와 원본 헤더 확인은 이미 끝난 뒤다). 대시보드 JSON 오류는 Grafana가 뜬 채로 그 대시보드만 빠질 수 있어, 배포 로그의 `경고: Grafana 프로비저닝 오류 로그가 있습니다` 줄을 본다.
+
+### 비밀번호 바꾸기
+`GRAFANA_ADMIN_PASSWORD`는 Grafana를 **처음 만들 때(볼륨이 비어 있을 때)만** 관리자 비밀번호가 된다. 나중에 Secret만 바꾸고 배포해도 기존 비밀번호는 그대로다(로컬에서 확인함). 바꾸려면 둘 중 하나를 한다.
+- 비밀번호만 바꾸기: Secret을 새 값으로 등록하고(위 명령), SSM으로 서버에 접속해 같은 값을 적용한다. 값이 화면·기록에 남지 않게 입력받는다.
+  ```bash
+  read -rsp '새 비밀번호: ' NEW_PW; echo
+  docker exec naeil-dev-backend-grafana-1 grafana cli admin reset-admin-password "$NEW_PW"; unset NEW_PW
+  ```
+  실행하는 동안 서버의 프로세스 목록에 값이 잠깐 보인다(서버는 SSM 접속자만 접근한다).
+- 처음부터 다시: `docker compose -p naeil-dev-backend stop grafana && docker compose -p naeil-dev-backend rm -f grafana && docker volume rm naeil-dev-backend_grafana_data` 뒤 backend를 배포하면 Secret 값으로 새로 만든다(Grafana에서 직접 만든 설정은 사라진다. 대시보드는 파일이라 그대로다).
+
+### 알아 둘 점
+- 화면에서 비밀번호를 5번 연속 틀리면 그 사용자가 몇 분 동안 잠긴다(맞는 비밀번호도 막힌다).
+- 서버가 꺼지면 Grafana도 꺼지고, 켜면 다시 뜬다(`restart: unless-stopped`). 데이터는 Prometheus가 가진다.
+- 메모리가 상한(320MB)에 닿으면 스왑을 쓰지 않고 컨테이너가 OOM으로 멈추고 다시 뜬다. 그런 일이 보이면 상한을 올리기 전에 [메모리 예산](#메모리-예산)을 다시 본다.
+- 이미지는 Docker Hub에서 받는다(Prometheus와 같은 익명 pull 한도).
+- 알림(ROC-143)은 정하지 않았다. Grafana 알림 기능은 꺼 두지 않았다.
+
+### 문제가 생겼을 때
+| 증상 | 원인 | 조치 |
+|---|---|---|
+| 배포가 `GRAFANA_ADMIN_PASSWORD` 필수 키·형식 오류로 멈춤 | Secret 미등록, 또는 12~128자·허용 문자(영문자·숫자·`+ / = . _ -`)가 아님 | 위 "처음 켜기" 1번대로 등록하고 다시 배포 |
+| 배포가 `container naeil-dev-backend-grafana-1 is unhealthy`로 실패 | 대시보드·프로비저닝 파일 오류, 볼륨 권한·디스크 문제, 메모리 부족 | SSM 접속 후 `docker logs naeil-dev-backend-grafana-1`. 파일 오류면 로컬 확인 방법으로 고쳐 다시 배포 |
+| 배포가 `Grafana /api/health가 HTTP ... 입니다`로 실패 | 컨테이너는 떴지만 아직 준비 전 | `docker compose -p naeil-dev-backend ps`, 다시 배포 |
+| 로그인이 안 됨 | 비밀번호가 Secret과 다름(처음 만든 뒤 Secret만 바꾼 경우), 또는 5번 틀려 잠김 | 몇 분 기다린 뒤 다시 시도. 안 되면 위 "비밀번호 바꾸기" |
+| 대시보드가 안 보임 | 프로비저닝 오류 | `docker logs naeil-dev-backend-grafana-1 2>&1 \| grep -i provisioning` |
+| 패널이 `No data` | 해당 대상이 `DOWN`(이미지가 메트릭 경로 이전 버전, 서버 꺼짐) | Prometheus `/targets`를 본다([Prometheus 문제 해결](#문제가-생겼을-때-1)) |
+| `서버 자원`에서 `ai`만 비어 있음 | AI 보안 그룹의 9100 규칙이 없음, AI 서버의 node-exporter가 없음 | 위 "서버 자원 수집"의 적용 순서 |
+
+### 되돌리기
+infra 변경(ROC-142)을 되돌려 머지하고 backend를 배포한다. `--remove-orphans`가 `grafana`·`node-exporter` 컨테이너를 지운다. 데이터 볼륨은 남으므로 완전히 지우려면 서버에서 `docker volume rm naeil-dev-backend_grafana_data`를 실행한다. Secret `GRAFANA_ADMIN_PASSWORD`는 되돌린 뒤에는 쓰이지 않는다(필수 키 검사도 함께 되돌려진다).
+
+## 메모리 예산
+backend 서버(t3.small, 메모리 1,909MB)에서 컨테이너별 상한과 실사용이다. 실사용은 공통 ADR-046의 2026-11-06 실측(서버 사용 781MB)과 로컬 측정을 합친 것으로, **Grafana·node-exporter를 올린 서버의 실측은 아직 없다**(첫 배포 뒤 `docker stats`·`free -m`으로 확인한다).
+
+| 구성 | 메모리 상한 | 실사용 |
+|---|---|---|
+| backend | 없음(JVM `MaxRAMPercentage=75`) | 442MB(11-06 실측) |
+| prometheus | 256MB | 36.5MB(11-06 실측) |
+| grafana | 320MB | 약 160MB 예상(로컬 유휴 측정) |
+| node-exporter | 48MB | 10~20MB 예상(로컬 측정 약 10MB) |
+| edge(nginx) | 32MB | 기타에 포함 |
+| OS·Docker·SSM 에이전트 등 | - | 약 300MB(11-06 실측 781MB에서 backend·prometheus를 뺀 값) |
+| **합계** | 상한 합 656MB + backend | 예상 약 950MB(1,909MB의 약 50%) |
+
+- 상한이 있는 컨테이너(backend 제외)를 모두 상한까지 쓰면 656MB이고, OS 등 300MB를 더하면 backend에 남는 메모리는 약 950MB다. backend 실사용(442MB)의 두 배가 넘는다. 서버에는 스왑 2GB도 있지만 모니터링 컨테이너는 스왑을 쓰지 않게 해 두었다(backend가 쓰도록 남김).
+- backend는 상한이 없다. JVM 최대 힙이 메모리의 75%(약 1.4GB)라 이론상으로는 이 합계를 넘어설 수 있고, 지금까지 실측(442MB)에서는 여유가 있다. backend 메모리 설정은 이번에도 바꾸지 않았다.
+- 판단 기준(권장): 첫 배포 뒤 며칠 `free -m`의 `available`이 300MB 아래로 반복해서 내려가거나 `Swap used`가 계속 늘면, Grafana를 AI 서버로 옮기거나 인스턴스 크기를 키우는 것을 사용자가 결정한다(고정 비용이 늘면 먼저 확인한다).
+- AI 서버는 node-exporter 상한 48MB만 늘었다(ai 컨테이너 실측은 이 문서에 없다).
 
 ## 배포하기
 바뀐 서비스만 새로 빌드·배포하고, 나머지 서비스는 떠 있는 그대로 둔다. Smoke Test는 매번 전체 경로를 확인한다.
@@ -403,14 +563,16 @@ jobs:
 | backend·edge(nginx) 컨테이너 헬스체크 통과 | `deploy-backend` 작업 로그 |
 | backend 서버 8080이 헤더 없는 요청에 403 | `deploy-backend` 작업 로그 (`deploy/dev/deploy.sh`). backend를 배포할 때만 확인한다 |
 | backend 컨테이너 → AI 서버(`ai.naeil-dev.internal:8000/health`) | `deploy-backend` 작업 로그 (`deploy/dev/deploy.sh`). backend를 배포할 때만 확인한다 |
+| node-exporter `/metrics` 200 | `deploy-ai`·`deploy-backend` 작업 로그 (`deploy/dev/deploy.sh`). 서버마다 그 서버를 배포할 때 확인한다 |
 | Prometheus 컨테이너 건강, `/-/ready` 200, 수집 대상 상태(로그만, DOWN이어도 실패 아님) | `deploy-backend` 작업 로그 (`deploy/dev/deploy.sh`). backend를 배포할 때만 확인한다 |
+| Grafana 컨테이너 건강, `/api/health` 200(대시보드 내용은 확인하지 않음, 프로비저닝 오류 로그는 경고로만 알림) | `deploy-backend` 작업 로그 (`deploy/dev/deploy.sh`). backend를 배포할 때만 확인한다 |
 | 브라우저 경로: CloudFront → 프론트 `/`, SPA 경로, backend `/actuator/health` | `smoke-test` 작업 (`scripts/smoke-dev.sh`) |
 
 서버에 직접 들어가야 하면 SSM Session Manager를 쓴다(`aws ssm start-session --target <BACKEND_INSTANCE_ID 또는 AI_INSTANCE_ID>`). 서비스 파일은 `/opt/naeil-dev/<서버>`에 있다.
 
 ## 아직 하지 않은 것
-- **Grafana·알림:** Prometheus만 두었다. 대시보드(ROC-142)와 알림(ROC-143)은 아직 없어서, 지금은 `localhost:9090`의 Prometheus 화면으로 `/targets`와 쿼리만 볼 수 있다.
-- **Prometheus 메모리 측정:** backend 컨테이너의 메모리 설정은 바꾸지 않았다. 첫 배포 뒤 `docker stats`·`free -m`으로 측정해 필요하면 조정한다([Prometheus](#확인)).
+- **알림:** 대시보드(Grafana, ROC-142)는 있지만 알림(ROC-143)은 아직 정하지 않았다. 지금은 대시보드를 사람이 열어 볼 때만 이상을 알 수 있다.
+- **모니터링 메모리 측정:** backend 컨테이너의 메모리 설정은 바꾸지 않았다. Grafana·node-exporter를 올린 뒤의 실측이 없으므로 첫 배포 뒤 `docker stats`·`free -m`으로 측정해 필요하면 조정한다([메모리 예산](#메모리-예산)).
 - **앱 레포 자동 배포 연결:** 위 `request-dev-deploy.yml`과 `INFRA_DISPATCH_TOKEN`을 각 앱 레포에 아직 넣지 않았다. 그 전까지는 수동 실행으로 배포한다.
 - **AI만 배포할 때 backend → AI 확인:** backend 배포 때만 확인한다. AI만 배포하면 AI 컨테이너 헬스체크만 본다.
 - **CloudFront → backend 구간 HTTPS:** 브라우저 → CloudFront는 HTTPS(`naeil-market.kro.kr` 인증서, [3. 도메인 연결](#3-도메인-연결-내도메인한국))지만, CloudFront → backend EC2 구간은 HTTP다. 보안 그룹은 CloudFront 접두사 목록(다른 사람의 CloudFront 포함)만 허용하고, 우리 CloudFront에서 온 요청인지는 nginx가 비밀 헤더로 확인한다([CloudFront 원본 확인](#cloudfront-원본-확인-x-origin-verify)). 헤더도 이 구간에서는 암호화되지 않는다.
