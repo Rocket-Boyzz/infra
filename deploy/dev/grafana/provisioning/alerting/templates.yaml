@@ -1,0 +1,32 @@
+# Grafana 알림 메시지 템플릿(ROC-143). Slack에 가는 제목·본문 모양이다(contact-points.yaml에서 부른다).
+# 내용: 무엇이·어느 서버(대상)·현재 값·발생/해결 시각. 규칙의 한국어 요약·설명(annotations)을 그대로 쓴다.
+# 라벨·값에는 서버 이름과 수치만 있고 개인 데이터·비밀값은 없다.
+# 시각은 한국 시간(KST)이다.
+# Grafana 링크는 서버 안(127.0.0.1:3000)에만 열려 있어(GF_SERVER_ROOT_URL=http://localhost:3000/) SSM 포트 포워딩을 켠 PC에서만 열린다.
+#   그래서 본문에 링크를 따로 쓰지 않는다. Slack 메시지에 붙는 Grafana 링크도 같은 이유로 포워딩을 켠 PC에서만 열린다.
+# 프로비저닝 파일은 $이름을 환경변수로 읽을 수 있으므로 템플릿에는 $를 쓰지 않는다.
+apiVersion: 1
+
+templates:
+  - orgId: 1
+    name: naeil.slack
+    template: |
+      {{ define "naeil.slack.title" -}}
+      {{ if eq .Status "firing" }}[발생]{{ else }}[해결]{{ end }} {{ if .CommonLabels.rulename }}{{ .CommonLabels.rulename }}{{ else }}{{ .CommonLabels.alertname }}{{ end }}{{ if gt (len .Alerts) 1 }} ({{ len .Alerts }}건){{ end }}
+      {{- end }}
+
+      {{ define "naeil.slack.alert" -}}
+      {{ if eq .Status "firing" }}발생 {{ else }}해결 {{ end -}}
+      {{ if .Labels.instance }}[{{ .Labels.instance }}] {{ end -}}
+      {{ if eq .Labels.alertname "DatasourceError" }}[{{ .Labels.rulename }}] Prometheus 조회 오류로 규칙을 평가하지 못함(Prometheus가 꺼졌거나 쿼리가 틀림)
+      {{ else if eq .Labels.alertname "DatasourceNoData" }}[{{ .Labels.rulename }}] Prometheus에 조회 결과가 없음(수집이 끊겼을 수 있음)
+      {{ else }}{{ .Annotations.summary }}
+        {{ .Annotations.description }}
+      {{ end -}}
+      {{ if eq .Status "firing" }}  시작: {{ .StartsAt | tz "Asia/Seoul" | date "01-02 15:04" }} KST{{ else }}  해결: {{ .EndsAt | tz "Asia/Seoul" | date "01-02 15:04" }} KST{{ end }}
+      {{ end }}
+
+      {{ define "naeil.slack.body" -}}
+      {{ range .Alerts.Firing }}{{ template "naeil.slack.alert" . }}{{ end }}
+      {{- range .Alerts.Resolved }}{{ template "naeil.slack.alert" . }}{{ end }}
+      {{- end }}

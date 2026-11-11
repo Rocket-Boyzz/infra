@@ -1,0 +1,22 @@
+# Grafana 알림 수신처(ROC-143). 팀 Slack 워크스페이스 rocketboyzz의 알림 채널 하나(채널 ID C0CGGNLT8N7)로 보낸다.
+# Incoming Webhook 주소는 채널에 묶여 있어 여기서 채널을 고르지 않는다. 주소는 비밀값이다(공통 ADR-018):
+#   GitHub dev Environment Secret SLACK_WEBHOOK_URL → .env → compose의 grafana 환경변수 → 아래 $SLACK_WEBHOOK_URL.
+# Grafana는 수신처 파일을 읽을 때 $이름·${이름}을 환경변수 값으로 바꾼다(로컬 13.0.2에서 확인). 값은 파일·로그에 남지 않는다.
+# 값이 비면 Grafana가 기동하지 못한다(Slack 수신처는 주소가 필수). write-env.sh가 배포 전에 비어 있는 값·잘못된 형식을 막는다.
+# 메시지 모양은 templates.yaml의 naeil.slack.title·naeil.slack.body다.
+# 화면에서 고칠 수 없다(파일로 올린 항목은 읽기 전용). 바꾸려면 이 파일을 고쳐 배포한다.
+# 이 파일에서 항목을 지워도 Grafana 볼륨에 남으므로, 지울 때는 deleteContactPoints에 uid를 적는다.
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: naeil-slack
+    receivers:
+      - uid: naeil-slack
+        type: slack
+        # 해결(resolved) 메시지도 보낸다. 장애가 끝났는지 알려면 필요하다.
+        disableResolveMessage: false
+        settings:
+          url: $SLACK_WEBHOOK_URL
+          title: '{{ template "naeil.slack.title" . }}'
+          text: '{{ template "naeil.slack.body" . }}'

@@ -6,5 +6,9 @@
 prometheus.yml
 grafana/provisioning/datasources/prometheus.yaml
 grafana/provisioning/dashboards/dashboards.yaml
+grafana/provisioning/alerting/contact-points.yaml
+grafana/provisioning/alerting/notification-policies.yaml
+grafana/provisioning/alerting/templates.yaml
+grafana/provisioning/alerting/rules.yaml
 grafana/dashboards/api-ai.json
 grafana/dashboards/server.json
