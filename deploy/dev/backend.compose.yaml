@@ -12,6 +12,8 @@
 #
 # grafana는 prometheus를 데이터소스로 읽어 대시보드(API·AI, 서버 자원)를 보여 준다(ROC-142). 화면(3000)은 prometheus처럼
 # 서버 안(127.0.0.1)에서만 열고 SSM 포트 포워딩으로 본다(docs/deploy-dev.md "Grafana"). 데이터소스·대시보드는 ./config/grafana/ 아래 파일이다.
+# grafana의 알림(ROC-143)은 Grafana 자체 알림 기능이다. 규칙·수신처·메시지는 ./config/grafana/provisioning/alerting/ 아래 파일이고,
+# Slack Incoming Webhook 주소(SLACK_WEBHOOK_URL)를 환경변수로 받아 수신처 파일이 읽는다(docs/deploy-dev.md "알림").
 # node-exporter는 이 서버의 CPU·메모리·디스크·네트워크를 prometheus에 내준다(AI 서버에도 같은 것이 있다, ai.compose.yaml).
 name: naeil-dev-backend
 
@@ -149,6 +151,9 @@ services:
       GF_SERVER_ROOT_URL: http://localhost:3000/
       # 처음 열면 "API·AI" 대시보드가 나오게 한다(provisioning으로 올린 파일 경로).
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/api-ai.json
+      # 알림 수신처(Slack Incoming Webhook 주소, 비밀값). provisioning/alerting/contact-points.yaml의 $SLACK_WEBHOOK_URL이 이 값으로 바뀐다.
+      # 필수 Secret이지만 :?로 막지 않는다(없으면 write-env.sh가 배포 전에 멈춘다. compose config 확인 명령이 이 값 없이도 돌게 한다).
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
     ports:
       # 서버 안에서만 연다. 로그인뿐이고 HTTP라서 서버 밖으로 열지 않는다. 보는 방법은 SSM 포트 포워딩이다.
       - "127.0.0.1:3000:3000"

@@ -199,7 +199,8 @@ start_grafana() {
   expect_http_200 "Grafana /api/health" http://127.0.0.1:3000/api/health || return 1
 
   # 데이터소스·대시보드 프로비저닝에 실패해도 Grafana는 건강하게 뜬다. 오류 줄이 있으면 알린다(배포 실패는 아니다).
-  # 우리가 쓰지 않는 plugins·alerting 프로비저닝 폴더가 없다는 오류는 매번 나는 소음이라 뺀다.
+  # 우리가 쓰지 않는 plugins 프로비저닝 폴더가 없다는 오류는 매번 나는 소음이라 뺀다.
+  # 알림 파일(provisioning/alerting, ROC-143)이 틀리면 Grafana가 기동하지 못해 위 컨테이너 건강 확인에서 먼저 실패한다.
   local provisioning_errors
   provisioning_errors="$(docker compose -p "$project" logs --no-log-prefix --since 5m grafana 2>&1 | grep -E 'level=(error|eror)' | grep -iE 'provision|dashboard|datasource' | grep -v 'no such file or directory' | head -n 5 || true)"
   if [[ -n "$provisioning_errors" ]]; then

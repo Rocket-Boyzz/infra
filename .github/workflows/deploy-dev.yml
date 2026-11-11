@@ -203,6 +203,7 @@ jobs:
       # 이미지 저장소·콜백 주소·AI 서버 주소는 비밀값이 아니라 Terraform 출력(Environment 변수)으로 채운다.
       # ORIGIN_VERIFY_SECRET은 필수다. 비면 이 단계에서 멈춘다(nginx가 검사 없이 열리지 않게, ADR-054).
       # GRAFANA_ADMIN_PASSWORD도 필수다. 비면 이 단계에서 멈춘다(Grafana가 기본 비밀번호로 뜨지 않게, ROC-142).
+      # SLACK_WEBHOOK_URL도 필수다. 비거나 Slack 주소 형식이 아니면 이 단계에서 멈춘다(Grafana 알림 수신처, ROC-143).
       - name: Write .env
         env:
           DB_URL: ${{ secrets.DB_URL }}
@@ -230,6 +231,7 @@ jobs:
           ORIGIN_VERIFY_SECRET: ${{ secrets.ORIGIN_VERIFY_SECRET }}
           ORIGIN_VERIFY_SECRET_NEXT: ${{ secrets.ORIGIN_VERIFY_SECRET_NEXT }}
           GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           BACKEND_IMAGE: ${{ vars.ECR_REGISTRY }}/${{ vars.ECR_REPOSITORY_PREFIX }}/backend:${{ env.IMAGE_TAG }}
         run: |
           scripts/write-env.sh env/dev.backend.env.example "$RUNNER_TEMP/backend.env"
