@@ -91,7 +91,7 @@ terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocke
 - 프론트는 `VITE_API_BASE_URL`을 비워서 빌드한다. 앱이 같은 출처의 `/api/v1`을 부르고, CloudFront가 `/api/*`를 backend로 보낸다.
 - backend의 이미지 저장소(`STORAGE_TYPE=s3`, `S3_BUCKET`, `S3_REGION`, `IMAGE_PUBLIC_BASE_URL`)와 소셜 로그인 콜백 주소(`OAUTH_ALLOWED_REDIRECT_URIS`), AI 서버 주소(`AI_BASE_URL`)는 Secrets가 아니다. 워크플로가 위 Variables(`IMAGE_BUCKET`, `AWS_REGION`, `DEV_BASE_URL`, `AI_INTERNAL_URL`)로 채운다.
   - 콜백 주소: `<DEV_BASE_URL>/oauth/callback/kakao`, `.../naver`, `.../google`. 소셜 로그인을 쓰려면 각 제공자 개발자 콘솔에 같은 주소를 등록한다.
-- AI 서버 설정 중 비밀값이 아닌 17개는 `dev` Environment의 Variables에 직접 넣는다(Terraform 출력에는 없다). 모두 선택이고, 비우면 ai 기본값을 쓴다. 키 이름과 설명은 ai 레포 `.env.example`과 같다(`env/dev.ai.env.example`). 팀이 정한 값(ROC-294)은 아래 표의 "등록할 값"이다.
+- AI 서버 설정 중 비밀값이 아닌 17개는 `dev` Environment의 Variables에 직접 넣는다(Terraform 출력에는 없다). 모두 선택이고, 비우면 ai 기본값을 쓴다. 키 이름과 설명은 ai 레포 `.env.example`과 같다(`env/dev.ai.env.example`). 다만 ai 쪽에서 주석 처리된 선택 키 `OPENAI_BASE_URL`·`LANGSMITH_ENDPOINT`는 연결하지 않았으므로, Variable로 등록해도 서버에 들어가지 않는다. 팀이 정한 값(ROC-294)은 아래 표의 "등록할 값"이다.
 
   | 이름 | 값 | 비울 때 | 등록할 값 |
   |---|---|---|---|
