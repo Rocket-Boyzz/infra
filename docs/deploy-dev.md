@@ -310,12 +310,12 @@ SSM 포트 포워딩으로 내 PC의 `localhost:9090`을 서버의 `127.0.0.1:90
    ```
    Windows Git Bash에서는 `MSYS_NO_PATHCONV=1`을 앞에 붙이고 `$PWD` 대신 `$(pwd -W)`를 쓴다.
 3. infra develop에 머지되면 `Deploy dev`가 자동으로 돌고(`deploy/dev/**` 변경), 다음 backend 배포 때 반영된다. 바로 반영하려면 Actions > **Deploy dev** > Run workflow > `backend`.
-   - 배포는 마지막으로 성공 적용한 설정의 sha256(서버의 `/opt/naeil-dev/backend/prometheus.applied.sha256`)과 새 설정을 비교한다. 다르면 Prometheus 컨테이너를 새로 만들어 새 설정을 읽게 한다(파일 내용만 바뀐 배포에서 compose가 컨테이너를 다시 만드는지는 보장되지 않는다). 설정이 같아도 컨테이너가 없거나 `running`·`healthy`가 아니면 다시 만든다. 설정이 같고 건강하면 다시 만들지 않는다.
+   - 배포는 마지막으로 성공 적용한 설정의 sha256(서버의 `/opt/naeil-dev/backend/prometheus.applied.sha256`)과 새 설정을 비교한다. 다르면 Prometheus 컨테이너를 새로 만들어 새 설정을 읽게 한다(파일 내용만 바뀐 배포에서 compose가 컨테이너를 다시 만드는지는 보장되지 않는다). 파일 하나를 마운트하므로 배포가 `config/`를 새 폴더로 바꿔도 실행 중인 컨테이너는 만들 때의 파일(내용이 같음)을 계속 읽고, 다시 시작될 때 새 파일을 붙인다. 설정이 같아도 컨테이너가 없거나 `running`·`healthy`가 아니면 다시 만든다. 설정이 같고 건강하면 다시 만들지 않는다.
    - 수집 데이터는 볼륨에 있어 남고, 다시 만드는 몇 초 동안 수집이 한두 번 비는 것은 정상이다.
    - 설정이 잘못되면 컨테이너가 건강해지지 않아 배포가 실패한다(backend·edge와 원본 헤더 확인은 이미 끝난 뒤다). 실패한 설정은 "적용됨"으로 기록되지 않으므로, 고친 설정으로 다시 배포하면 복구된다.
 4. 반영 확인: SSM 접속 후 `curl -s http://127.0.0.1:9090/api/v1/status/config`에 바뀐 내용이 있는지, 또는 `/targets`를 본다.
 
-Alertmanager 설정처럼 backend 서버로 보낼 파일이 더 생기면: `deploy/dev/`에 파일을 만들고 `deploy/dev/backend.files`에 한 줄 더한 뒤, compose에서 `./config/<경로>`로 마운트한다. 워크플로는 고치지 않아도 된다. `scripts/pack-service-files.sh`가 목록의 파일을 하나로 묶어 `$DEPLOY_PREFIX/files.tgz`로 올리고, 서버의 `deploy.sh`가 받아 `config/`에 푼다(서버 역할은 배포 버킷 목록을 볼 수 없어 파일 이름을 하나씩 받을 수 없다). 다만 `config/`는 배포마다 새 폴더로 바뀌고 마운트한 파일의 내용만 바뀐 배포에서는 compose가 그 컨테이너를 다시 만들지 않을 수 있으므로, 파일을 읽는 서비스가 Prometheus·Grafana 말고도 생기면 `deploy.sh`에서 `up_with_config`로 설정 해시가 바뀌었을 때 다시 만들게 한다(Grafana는 `config/grafana/` 아래 파일 전체의 해시를 쓴다).
+Alertmanager 설정처럼 backend 서버로 보낼 파일이 더 생기면: `deploy/dev/`에 파일을 만들고 `deploy/dev/backend.files`에 한 줄 더한 뒤, compose에서 `./config/<경로>`로 마운트한다. 워크플로는 고치지 않아도 된다. `scripts/pack-service-files.sh`가 목록의 파일을 하나로 묶어 `$DEPLOY_PREFIX/files.tgz`로 올리고, 서버의 `deploy.sh`가 받아 `config/`에 푼다(서버 역할은 배포 버킷 목록을 볼 수 없어 파일 이름을 하나씩 받을 수 없다). 다만 `config/`는 배포마다 새 폴더로 바뀌고 마운트한 파일의 내용만 바뀐 배포에서는 compose가 그 컨테이너를 다시 만들지 않을 수 있으므로, 파일을 읽는 서비스가 Prometheus·Grafana 말고도 생기면 `deploy.sh`에서 파일 하나를 마운트하면 `up_with_config`(설정 해시가 바뀌었을 때 다시 만듦), 폴더를 마운트하면 Grafana처럼 배포마다 다시 만들게 한다.
 
 ### 알아 둘 점
 - **서버가 꺼지면 수집도 멈춘다.** 서버를 중지하는 동안(비용 절감) 데이터가 비고, 켜면 이어서 쌓인다. 볼륨은 EC2 루트 디스크에 있어 중지해도 남는다. 새 서버로 바꾸면(교체) 데이터는 사라진다.
@@ -343,7 +343,7 @@ infra 변경(ROC-141)을 되돌려(revert) 머지하고 backend를 배포한다.
 
 | 항목 | 내용 |
 |---|---|
-| 자원 | 컨테이너 메모리 상한 48MB, 스왑 없음, Go 메모리 목표 38MiB. 평소 7~20MB를 쓴다 |
+| 자원 | 컨테이너 메모리 상한 48MB, 스왑 없음, Go 메모리 목표 38MiB. 평소 7~20MB를 쓴다. 최소 권한으로 띄운다(`cap_drop: ALL`, `no-new-privileges`, 읽기 전용 파일시스템) |
 | 수집기 | `cpu`, `meminfo`, `filesystem`, `diskstats`, `netdev`, `loadavg`, `stat`, `time`, `uname`만 켠다. 나머지 수집기와 exporter 자신의 메트릭(`go_*`)은 끈다. 가상 인터페이스(`docker0`·`veth*`·`br-*`)와 tmpfs는 뺀다 |
 | 시계열 | 서버당 수백 개(로컬 Docker Desktop VM, CPU 22개·파일시스템 54개에서 679개). `prometheus.yml`의 `node` job `sample_limit`은 2000이다 |
 | 네트워크 방식 | 두 서버 모두 **호스트 네트워크**(`network_mode: host`)다. compose 네트워크(브리지)에 두면 컨테이너 안의 `eth0`만 보여 서버의 실제 네트워크 사용량이 틀리게 나오기 때문이다. 호스트의 `/`를 읽기 전용으로 마운트(`/:/host:ro,rslave`)하고 `pid: host`로 서버 기준 디스크 목록을 읽는다 |
@@ -382,7 +382,7 @@ infra 변경(ROC-142)을 되돌려 머지하고 두 서버를 배포한다. `--r
 | 외부 호출 | 없다. 사용 통계·업데이트 확인·뉴스·Gravatar·외부 스냅샷·플러그인 자동 설치를 모두 껐다 |
 | 데이터소스 | `Prometheus`(`http://prometheus:9090`, uid `prometheus`)가 파일로 등록된다. 화면에서 고칠 수 없다 |
 | 대시보드 | 폴더 **내일의 장**에 2개: `API·AI`(홈), `서버 자원`. JSON 파일이라 화면에서 고친 내용은 저장되지 않는다 |
-| 설정 파일 | `deploy/dev/grafana/` 아래(`provisioning/`, `dashboards/`). `deploy/dev/backend.files`에 적혀 있어 backend 배포 때 서버의 `/opt/naeil-dev/backend/config/grafana/`로 간다 |
+| 설정 파일 | `deploy/dev/grafana/` 아래(`provisioning/`, `dashboards/`). `deploy/dev/backend.files`에 적혀 있어 backend 배포 때 서버의 `/opt/naeil-dev/backend/config/grafana/`로 가고, Grafana는 그때마다 다시 만들어져 읽는다 |
 | 데이터 | 이름 있는 볼륨 `naeil-dev-backend_grafana_data`(사용자·설정). 재배포·재시작·컨테이너 재생성에도 남는다. `docker compose down -v`는 지운다 |
 
 ### 처음 켜기 (순서)
@@ -404,7 +404,7 @@ aws ssm start-session --target <BACKEND_INSTANCE_ID> --region ap-northeast-2 \
   --parameters portNumber=3000,localPortNumber=3000
 ```
 
-브라우저에서 `http://localhost:3000`을 열고 `admin`과 Secret의 비밀번호로 로그인한다. 처음 화면이 `API·AI` 대시보드이고, 왼쪽 메뉴의 Dashboards > **내일의 장** 폴더에 두 대시보드가 있다. 내 PC의 3000이 이미 쓰이면 `localPortNumber=13000`처럼 바꾸고 `http://localhost:13000`으로 연다. Prometheus(9090)와 함께 보려면 터미널을 하나 더 열어 `portNumber=9090,localPortNumber=9090` 포워딩을 따로 연다.
+브라우저에서 `http://localhost:3000`을 열고 `admin`과 Secret의 비밀번호로 로그인한다. 처음 화면이 `API·AI` 대시보드이고, 왼쪽 메뉴의 Dashboards > **내일의 장** 폴더에 두 대시보드가 있다. 내 PC의 3000이 이미 쓰이면 `localPortNumber=13000`처럼 바꾸고 `http://localhost:13000`으로 연다. 다만 Grafana의 주소 설정(`GF_SERVER_ROOT_URL`)이 `http://localhost:3000/`이라 3000이 아닌 포트로 열면 화면 안의 일부 링크(공유·알림 링크 등)가 3000으로 가서 어긋날 수 있다. 가능하면 3000을 쓰고, 다른 프로그램이 3000을 쓰고 있으면 그것을 잠시 끈다. Prometheus(9090)와 함께 보려면 터미널을 하나 더 열어 `portNumber=9090,localPortNumber=9090` 포워딩을 따로 연다.
 
 ### 대시보드 구성
 데이터가 없을 때(해당 이미지가 메트릭을 아직 내지 않거나 서버가 꺼졌을 때)는 패널이 `No data`·`요청 없음`으로 보이고 오류는 아니다. 쿼리는 모두 dev Prometheus에서 확인한 것을 쓴다. 시간 범위 기본값은 최근 3시간, 새로고침 30초다.
@@ -441,7 +441,7 @@ aws ssm start-session --target <BACKEND_INSTANCE_ID> --region ap-northeast-2 \
    (cd "$T" && docker compose -p grafana-check down -v)
    ```
 4. infra develop에 병합되면 `Deploy dev`가 자동으로 돌고(`deploy/dev/**` 변경) 다음 backend 배포 때 반영된다. 바로 반영하려면 Actions > **Deploy dev** > Run workflow > `backend`.
-   - 배포는 마지막으로 성공 적용한 설정(`config/grafana/` 아래 파일 전체)의 sha256(서버의 `/opt/naeil-dev/backend/grafana.applied.sha256`)과 새 설정을 비교한다. 다르면 Grafana를 다시 만든다(몇 초 동안 화면이 끊긴다. 사용자·설정은 볼륨에 남는다). 같고 컨테이너가 건강하면 다시 만들지 않는다. 컨테이너가 없거나 건강하지 않으면 설정이 같아도 다시 만든다.
+   - Grafana는 backend를 배포할 때마다 **항상 다시 만든다**(몇 초 동안 화면이 끊긴다. 사용자·설정은 볼륨에 남는다). 배포가 `config/`를 매번 새 폴더로 바꾸고 옛 폴더를 지우는데, Grafana는 폴더 전체를 마운트하므로 다시 만들지 않으면 실행 중인 컨테이너가 지워진 옛 폴더를 보게 되기 때문이다. Prometheus처럼 설정 해시를 비교하지 않는다.
    - 설정이 잘못되면 컨테이너가 건강해지지 않거나 `/api/health`가 200이 아니어서 배포가 실패한다(backend·edge와 원본 헤더 확인은 이미 끝난 뒤다). 대시보드 JSON 오류는 Grafana가 뜬 채로 그 대시보드만 빠질 수 있어, 배포 로그의 `경고: Grafana 프로비저닝 오류 로그가 있습니다` 줄을 본다.
 
 ### 비밀번호 바꾸기
