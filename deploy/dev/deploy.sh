@@ -5,7 +5,7 @@
 # backend 서버는 nginx(edge)를 항상 다시 만들고, 서버의 8080이 헤더 없이는 403, 서버 .env의 원본 비밀 값을 붙이면 200을 주는지도 확인한다(공통 ADR-054).
 # backend 서버는 추가 설정 파일 묶음(files.tgz, scripts/pack-service-files.sh가 만듦)도 받아 config/ 아래에 푼다.
 # 모니터링(ROC-142, 공통 ADR-046)은 backend·edge 배포와 위 확인이 끝난 맨 마지막에 띄운다.
-#   backend 서버: node-exporter(/metrics 200) → Prometheus(/-/ready 200) → Grafana(/api/health 200) 순서다.
+#   backend 서버: node-exporter(/metrics 200) → Prometheus(/-/ready 200, 설정이 바뀌었을 때만 다시 만듦) → Grafana(/api/health 200, 매번 다시 만듦) 순서다.
 #   AI 서버: ai 배포와 헬스체크가 끝난 뒤 node-exporter(/metrics 200)를 띄운다.
 # 그래서 모니터링 문제가 서비스 배포와 원본 헤더 확인을 막지 않는다. 한 단계가 실패해도 나머지 단계는 계속하고,
 # 모두 끝난 뒤 실패한 단계를 알리며 배포를 실패로 끝낸다.
@@ -95,9 +95,12 @@ expect_http_200() {
   echo "$label → 200 확인"
 }
 
-# 설정 파일을 읽는 서비스를 띄운다. 마지막으로 성공 적용한 설정의 sha256(마커 파일)과 새 설정을 비교해 다르면 다시 만들고,
-# 같더라도 컨테이너가 없거나 running·healthy가 아니면(설정 오류로 죽어 있던 경우) 다시 만든다. 그래야 고친 설정을 다시 배포할 때 복구된다.
-# 마운트한 파일의 내용만 바뀐 배포에서는 compose가 컨테이너를 다시 만드는지 보장되지 않고, config/는 배포마다 새 폴더로 바뀌므로 이 비교가 필요하다.
+# 설정 파일 하나를 bind mount하는 서비스(Prometheus)를 띄운다. 마지막으로 성공 적용한 설정의 sha256(마커 파일)과 새 설정을 비교해
+# 다르면 다시 만들고, 같더라도 컨테이너가 없거나 running·healthy가 아니면(설정 오류로 죽어 있던 경우) 다시 만든다. 그래야 고친 설정을 다시 배포할 때 복구된다.
+# 마운트한 파일의 내용만 바뀐 배포에서는 compose가 컨테이너를 다시 만드는지 보장되지 않아 이 비교가 필요하다.
+# 파일 bind mount는 만들 때의 inode를 붙들고 있어, 배포가 config/를 새 폴더로 바꿔도 실행 중인 컨테이너는 옛 파일(지워졌지만 열려 있음)을 본다.
+# 해시가 같으면 내용이 같아서 문제가 없고, 컨테이너가 다시 시작될 때(OOM·서버 재부팅)는 경로를 다시 풀어 새 파일을 붙이므로 이 방식을 유지한다.
+# 디렉터리를 마운트하는 Grafana는 이 방식이 맞지 않아(위 설명) 배포마다 다시 만든다(start_grafana).
 # 마커 기록은 호출한 쪽이 준비 상태까지 확인한 뒤에 한다. 중간에 실패한 배포의 설정이 "적용됨"으로 남지 않게 하기 위해서다.
 # 사용: up_with_config <서비스> <새 설정 해시> <마커 파일> <다시 만들 때 기다릴 초>
 up_with_config() {
@@ -145,13 +148,13 @@ start_prometheus() {
     echo "오류: $config_file 이 없습니다. files.tgz에 prometheus.yml이 들어 있는지 확인하세요." >&2
     return 1
   fi
-  new_hash="$(sha256sum "$config_file" | cut -d' ' -f1)"
+  new_hash="$(sha256sum "$config_file" | cut -d' ' -f1)" || return 1
 
   up_with_config prometheus "$new_hash" "$marker" 120 || return 1
 
   # 서버 안(127.0.0.1)에서 준비 상태를 확인한다. 이것만 Prometheus의 배포 성공 조건이다.
   expect_http_200 "Prometheus /-/ready" http://127.0.0.1:9090/-/ready || return 1
-  printf '%s\n' "$new_hash" > "$marker"
+  printf '%s\n' "$new_hash" > "$marker" || return 1
 
   # 수집 대상 상태는 로그로만 남긴다. backend 이미지가 아직 /actuator/prometheus를 내지 않거나 AI 서버가 꺼져 있으면 DOWN일 수 있고, 배포 실패가 아니다.
   # 첫 수집이 끝날 때까지 최대 약 30초 기다린다. jq가 없을 수 있어 JSON에서 필요한 필드만 grep으로 뽑는다.
@@ -174,24 +177,26 @@ start_prometheus() {
          k == "health" { print "  " job ": " v ((v == "up" || err == "") ? "" : " (" err ")") }' || true
 }
 
-# Grafana를 띄우고 /api/health를 확인한다. 설정은 config/grafana/ 아래 파일 전체(데이터소스·대시보드 목록·대시보드 JSON)이고,
-# 처리는 up_with_config 설명과 같다. 비밀번호(GRAFANA_ADMIN_PASSWORD)는 .env에서 compose가 넘기며 해시에 들어가지 않는다.
-# 대시보드는 읽기 전용 파일이라 Grafana를 다시 만들어도 사용자·설정(이름 있는 볼륨 grafana_data)은 남는다.
+# Grafana를 띄우고 /api/health를 확인한다. 설정은 config/grafana/ 아래 폴더(데이터소스·대시보드 목록·대시보드 JSON)이고
+# 읽기 전용 디렉터리로 마운트한다. fetch_service_files가 배포마다 config/를 새 폴더로 바꾸고 옛 폴더를 지우므로,
+# 컨테이너를 다시 만들지 않으면 실행 중인 Grafana는 지워진 옛 폴더를 계속 보게 된다(대시보드 다시 읽기가 빈 폴더를 읽는다).
+# 그래서 설정이 같아도 backend 배포마다 항상 다시 만든다. 사용자·설정은 이름 있는 볼륨(grafana_data)에 있어 남고,
+# 몇 초 화면이 끊기는 것이 비용이다. 해시 비교가 필요 없어 마커 파일도 쓰지 않는다.
+# 비밀번호(GRAFANA_ADMIN_PASSWORD)는 .env에서 compose가 넘긴다.
 start_grafana() {
-  local config_dir="config/grafana" marker="grafana.applied.sha256" new_hash
+  local config_dir="config/grafana"
 
   if [[ ! -d "$config_dir" ]]; then
     echo "오류: $config_dir 이 없습니다. files.tgz에 grafana 파일이 들어 있는지 확인하세요." >&2
     return 1
   fi
-  # 파일 경로와 내용이 모두 해시에 들어가도록 경로 순서대로 sha256 목록을 만들어 다시 해시한다.
-  new_hash="$(find "$config_dir" -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
 
-  up_with_config grafana "$new_hash" "$marker" 180 || return 1
+  echo "== $service grafana"
+  echo "설정 폴더가 새로 바뀌었으므로 항상 다시 만든다"
+  docker compose -p "$project" up -d --no-deps --wait --wait-timeout 180 --force-recreate grafana || return 1
 
   # 서버 안(127.0.0.1)에서 확인한다. 이것만 Grafana의 배포 성공 조건이다(로그인·대시보드 내용은 확인하지 않는다).
   expect_http_200 "Grafana /api/health" http://127.0.0.1:3000/api/health || return 1
-  printf '%s\n' "$new_hash" > "$marker"
 
   # 데이터소스·대시보드 프로비저닝에 실패해도 Grafana는 건강하게 뜬다. 오류 줄이 있으면 알린다(배포 실패는 아니다).
   # 우리가 쓰지 않는 plugins·alerting 프로비저닝 폴더가 없다는 오류는 매번 나는 소음이라 뺀다.

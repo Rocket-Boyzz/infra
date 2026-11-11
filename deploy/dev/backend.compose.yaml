@@ -155,8 +155,8 @@ services:
     volumes:
       # 사용자·설정이 들어 있다. 재배포·컨테이너 재생성에도 남고 `docker compose down -v`는 지운다.
       - grafana_data:/var/lib/grafana
-      # 데이터소스·대시보드 목록(provisioning)과 대시보드 JSON. 읽기 전용이다. config/는 배포마다 새 폴더로 바뀌므로
-      # 내용이 바뀌면 deploy.sh가 이 컨테이너를 다시 만든다(prometheus와 같은 방식, grafana.applied.sha256).
+      # 데이터소스·대시보드 목록(provisioning)과 대시보드 JSON. 읽기 전용이다. config/는 배포마다 새 폴더로 바뀌고
+      # 옛 폴더는 지워지므로, deploy.sh가 backend 배포마다 이 컨테이너를 다시 만든다(디렉터리 마운트라 옛 폴더가 남지 않게).
       - ./config/grafana/provisioning:/etc/grafana/provisioning:ro
       - ./config/grafana/dashboards:/etc/grafana/dashboards:ro
     healthcheck:
@@ -182,6 +182,12 @@ services:
     network_mode: host
     # 호스트의 /proc/1/mounts를 읽어야 디스크(파일시스템) 목록이 컨테이너가 아니라 서버 기준으로 나온다.
     pid: host
+    # 최소 권한: 이미지의 비루트 사용자(nobody)로 도는 읽기 전용 수집기라 권한 상승·리눅스 capability·쓰기가 필요 없다.
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
     volumes:
       # 서버 루트를 읽기 전용으로 본다(디스크 사용량 확인용). rslave는 서버에 나중에 붙는 마운트도 따라가게 한다.
       - /:/host:ro,rslave
