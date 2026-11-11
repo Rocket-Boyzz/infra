@@ -202,6 +202,7 @@ jobs:
       # backend 키 목록에 있는 값으로만 .env를 만든다(ROC-139).
       # 이미지 저장소·콜백 주소·AI 서버 주소는 비밀값이 아니라 Terraform 출력(Environment 변수)으로 채운다.
       # ORIGIN_VERIFY_SECRET은 필수다. 비면 이 단계에서 멈춘다(nginx가 검사 없이 열리지 않게, ADR-054).
+      # GRAFANA_ADMIN_PASSWORD도 필수다. 비면 이 단계에서 멈춘다(Grafana가 기본 비밀번호로 뜨지 않게, ROC-142).
       - name: Write .env
         env:
           DB_URL: ${{ secrets.DB_URL }}
@@ -228,6 +229,7 @@ jobs:
           NAVER_SEARCHAD_SECRET_KEY: ${{ secrets.NAVER_SEARCHAD_SECRET_KEY }}
           ORIGIN_VERIFY_SECRET: ${{ secrets.ORIGIN_VERIFY_SECRET }}
           ORIGIN_VERIFY_SECRET_NEXT: ${{ secrets.ORIGIN_VERIFY_SECRET_NEXT }}
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
           BACKEND_IMAGE: ${{ vars.ECR_REGISTRY }}/${{ vars.ECR_REPOSITORY_PREFIX }}/backend:${{ env.IMAGE_TAG }}
         run: |
           scripts/write-env.sh env/dev.backend.env.example "$RUNNER_TEMP/backend.env"
@@ -235,7 +237,7 @@ jobs:
 
       - name: Upload deploy files
         run: |
-          # 추가 설정 파일(Prometheus 등, ROC-141)은 deploy/dev/backend.files에 적힌 것을 묶어 올린다.
+          # 추가 설정 파일(Prometheus ROC-141, Grafana ROC-142 등)은 deploy/dev/backend.files에 적힌 것을 묶어 올린다.
           # 묶음이 실패하면 여기서 멈추도록 비밀값이 든 .env 업로드보다 먼저 한다(실패한 배포 뒤에 .env가 버킷에 남지 않게).
           scripts/pack-service-files.sh backend "$RUNNER_TEMP/backend.files.tgz"
           aws s3 cp --quiet "$RUNNER_TEMP/backend.files.tgz" "$DEPLOY_PREFIX/files.tgz"
@@ -246,7 +248,7 @@ jobs:
           rm -f "$RUNNER_TEMP/backend.env"
 
       # backend 컨테이너 안에서 AI 서버(내부 도메인)까지 요청이 가는지, 서버의 8080이 헤더 없는 요청에 403을 주는지,
-      # Prometheus가 준비 상태(/-/ready)인지 함께 확인한다. 수집 대상이 DOWN인 것은 실패가 아니다(ADR-046).
+      # 모니터링이 준비됐는지 함께 확인한다: node-exporter(/metrics), Prometheus(/-/ready), Grafana(/api/health). 수집 대상이 DOWN인 것은 실패가 아니다(ADR-046).
       - name: Run deploy on backend EC2
         env:
           INSTANCE_ID: ${{ vars.BACKEND_INSTANCE_ID }}
