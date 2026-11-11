@@ -1,0 +1,19 @@
+# Grafana 데이터소스(ROC-142). backend compose의 prometheus를 compose 네트워크 이름으로 읽는다.
+# uid를 고정해 대시보드 JSON이 이 값(prometheus)으로 데이터소스를 가리킨다. 바꾸면 deploy/dev/grafana/dashboards/*.json도 함께 바꾼다.
+# 화면에서 고칠 수 없게(editable: false) 하고, 이 파일에서 지운 데이터소스는 Grafana에서도 지운다(prune).
+apiVersion: 1
+
+prune: true
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      # 수집 주기(prometheus.yml의 scrape_interval)와 같게 둔다. rate 계산 구간의 하한이 된다.
+      timeInterval: 15s
+      httpMethod: POST
