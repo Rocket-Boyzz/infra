@@ -484,7 +484,7 @@ infra 변경(ROC-142)을 되돌려 머지하고 backend를 배포한다. `--remo
 | 항목 | 내용 |
 |---|---|
 | 수신처 | Slack 팀 워크스페이스 rocketboyzz의 채널 `C0CGGNLT8N7`. Incoming Webhook 주소로 보낸다(주소가 채널에 묶여 있다) |
-| 비밀값 | GitHub `dev` Environment Secret `SLACK_WEBHOOK_URL` → `.env` → compose의 grafana 환경변수 → 수신처 파일의 `$SLACK_WEBHOOK_URL`. 코드·문서·로그에 값을 쓰지 않는다(ADR-018) |
+| 비밀값 | GitHub `dev` Environment Secret `SLACK_WEBHOOK_URL` → `.env` → compose의 grafana 환경변수 → 수신처 파일의 `$SLACK_WEBHOOK_URL`. 코드·문서·로그에 값을 쓰지 않는다(ADR-018). Slack 전송이 실패하면 Grafana 로그에 주소 전체가 찍히므로 `docker logs` 출력을 공유하지 않는다 |
 | 설정 파일 | `deploy/dev/grafana/provisioning/alerting/` 아래 4개: `contact-points.yaml`(수신처), `notification-policies.yaml`(묶기·간격), `templates.yaml`(메시지 모양), `rules.yaml`(규칙). `backend.files`에 적혀 있어 backend 배포 때 서버로 간다 |
 | 화면 | Grafana(SSM 포트 포워딩, [보는 방법](#보는-방법-1)) 왼쪽 메뉴 Alerting > Alert rules. 파일로 올린 규칙·수신처·정책은 읽기 전용이라 화면에서 고치거나 지울 수 없다(API로 시도해도 거절됨). 지금 알림 상태와 다음 평가 시각은 화면에서 볼 수 있다 |
 | 보내는 간격 | 처음 알림은 30초 모았다가 보낸다(`group_wait`). 같은 묶음에 알림이 더해지거나 해결되면 5분 뒤(`group_interval`), 계속 발생 중이면 4시간마다 다시(`repeat_interval`) 알린다. 같은 알림 이름·같은 대상(`instance`)은 한 메시지로 묶는다. 해결되면 해결 메시지도 간다 |
@@ -496,7 +496,7 @@ infra 변경(ROC-142)을 되돌려 머지하고 backend를 배포한다. `--remo
 |---|---|---|---|---|---|
 | **서비스 다운**(서비스 다운) | `up{job=~"backend\|ai\|prometheus\|node"}`가 0인 대상마다(job·instance). 앱(backend·ai), 서버 자원 수집기(node, instance backend·ai), Prometheus | 2분 | critical | NoData 알림(`up`이 아예 안 읽힘) | Error 알림 |
 | **AI 작업 실패율 높음**(AI 작업) | 최근 1시간 끝난 작업(COMPLETED\|FAILED) 중 FAILED 비율 20% 초과. 끝난 작업이 3건 이상일 때만 | 5분 | warning | OK(작업이 없거나 3건 미만이면 알림 없음) | Error 알림 |
-| **AI 서버 401 (서비스 토큰 불일치)**(AI 작업) | AI 서버(`/ai/*`)가 최근 5분에 401을 1건 이상 돌려줌(backend와 AI의 `AI_SERVICE_TOKEN` 불일치) | 없음(바로) | critical | OK | Error 알림 |
+| **AI 서버 401 (서비스 토큰 불일치)**(AI 작업) | AI 서버(`/ai/*`)가 최근 5분에 401을 1건 이상 돌려줌(backend와 AI의 `AI_SERVICE_TOKEN` 불일치) | 1분 | critical | OK | Error 알림 |
 | **서버 CPU 사용률 높음**(서버 자원) | 서버(backend·ai)별 CPU 사용률 90% 초과 | 10분 | warning | OK | Error 알림 |
 | **서버 사용 가능 메모리 부족**(서버 자원) | 서버별 `MemAvailable` 300MiB 미만(ADR-065 기준) | 5분 | critical | OK | Error 알림 |
 | **서버 디스크 사용률 높음**(서버 자원) | 서버별 루트(`/`) 디스크 사용률 85% 초과 | 5분 | warning | OK | Error 알림 |
@@ -539,7 +539,7 @@ infra 변경(ROC-142)을 되돌려 머지하고 backend를 배포한다. `--remo
 ### 설정 바꾸는 법
 1. `deploy/dev/grafana/provisioning/alerting/` 아래 파일을 고친다. 임계값·지속 시간은 `rules.yaml`, 보내는 간격은 `notification-policies.yaml`, 메시지는 `templates.yaml`이다. 새 파일을 만들면 `deploy/dev/backend.files`에 한 줄을 더한다.
 2. `rules.yaml`의 Go 템플릿(`{{ $labels.instance }}` 등)은 `$`를 그대로 쓴다(규칙 파일은 환경변수로 치환되지 않는다). 수신처 파일(`contact-points.yaml`)의 `$SLACK_WEBHOOK_URL`은 환경변수로 치환된다. 템플릿 파일에는 `$`를 쓰지 않는다.
-3. PR 전에 PromQL 문법은 `promtool check rules`로 확인한다. 로컬 Grafana 프로비저닝은 [Grafana 설정 바꾸는 법](#설정-바꾸는-법-1)의 방법으로 확인하되, 더미 주소로 Slack 호출이 일어나지 않게 compose 복사본의 grafana에 `extra_hosts: ["hooks.slack.com:127.0.0.1"]`을 더하고 `.env`의 `SLACK_WEBHOOK_URL`에 더미(`https://hooks.slack.com/services/TDUMMY/BDUMMY/dummy`)를 넣는다. Prometheus는 띄우지 않는다.
+3. PR 전에 확인한다. `rules.yaml`은 Grafana 형식이라 `promtool check rules`가 직접 읽지 못한다. PromQL은 쿼리만 꺼내 임시 Prometheus 규칙 파일로 `promtool check rules`를 돌리거나, 로컬 Grafana에 올려 규칙 상태(`health`)가 `ok`인지 본다. 로컬 Grafana 프로비저닝은 [Grafana 설정 바꾸는 법](#설정-바꾸는-법-1)의 방법으로 확인하되, 더미 주소로 Slack 호출이 일어나지 않게 compose 복사본의 grafana에 `extra_hosts: ["hooks.slack.com:127.0.0.1"]`을 더하고 `.env`의 `SLACK_WEBHOOK_URL`에 더미(`https://hooks.slack.com/services/TDUMMY/BDUMMY/dummy`)를 넣는다. Prometheus는 띄우지 않는다.
 4. 병합되면 `Deploy dev`가 다음 backend 배포 때 반영한다(Grafana는 매번 다시 만들어진다. 알림 상태·silence는 볼륨에 남는다).
 - **규칙·수신처를 지울 때:** 파일에서 항목만 지워서는 Grafana 볼륨에서 지워지지 않는다(로컬에서 확인함). 같은 파일에 `deleteRules: [{orgId: 1, uid: <규칙 uid>}]`(수신처는 `deleteContactPoints`)를 적고 한 번 배포한 뒤 그 줄과 항목을 지운다.
 - **Webhook 주소 바꾸기·폐기:** Slack에서 새 Webhook을 발급하고 Secret을 같은 이름으로 다시 등록한 뒤 backend를 배포한다(Grafana가 다시 만들어지며 새 값을 읽는다). 주소가 새어 나갔다면 Slack에서 옛 Webhook을 먼저 폐기한다.
@@ -549,9 +549,10 @@ infra 변경(ROC-142)을 되돌려 머지하고 backend를 배포한다. `--remo
 - **backend 서버가 죽으면 알림이 없다.** Prometheus·Grafana가 같은 서버에서 돌아서, 서버가 통째로 꺼지거나 EC2가 죽으면 알림을 보낼 쪽도 함께 죽는다. 서버를 일부러 꺼 둔 동안(비용 절감을 위해 EC2를 중지)에도 마찬가지다. 서버 밖에서 지켜 보려면 별도 구성(AWS CloudWatch 알람 등)이 필요하고 이번 범위가 아니다.
 - **AI 서버만 꺼 두면 `서비스 다운` 알림이 간다**(job ai와 node, 2분 뒤). 일부러 껐다면 위 silence를 쓴다. AI 서버 배포에서 이미지를 받느라 AI가 2분 넘게 내려가 있어도 알림이 올 수 있다.
 - API 5xx·3초 지연 규칙은 이번에 만들지 않았다. 대시보드로만 본다.
+- 서버에 떠 있는 backend·ai 이미지가 메트릭 경로가 생기기 전 버전(backend ROC-105, ai ROC-81 이전)이면 수집이 404로 DOWN이 되어 `서비스 다운` 알림이 간다. 지금 develop 이미지는 둘 다 메트릭 경로가 있다.
 - AI 서버 401은 시계열이 새로 생긴 뒤 **첫 한 건**을 놓친다(Prometheus `increase`의 성질). 토큰이 틀리면 요청마다 401이라 곧 이어서 잡힌다.
 - 알림 상태는 Grafana 볼륨에 있다. 볼륨을 지우면(`docker compose down -v`, 처음부터 다시) 진행 중이던 알림 상태가 초기화된다.
-- Slack 전송이 실패하면(주소 폐기·Slack 장애) Grafana가 재시도하지만 결국 메시지가 가지 않을 수 있다. 그 사실은 Grafana 화면(Alerting > Contact points)과 Grafana 로그에만 남는다.
+- Slack 전송이 실패하면(주소 폐기·Slack 장애) Grafana가 재시도하지만 결국 메시지가 가지 않을 수 있다. 그 사실은 Grafana 화면(Alerting > Contact points)과 Grafana 로그에만 남는다. 이때 Grafana 로그에는 Webhook 주소 전체가 찍히므로 로그를 붙여 넣거나 공유하지 않는다(노출됐다면 Slack에서 주소를 폐기하고 다시 발급한다).
 - 알림 기능을 켠 Grafana의 메모리는 아직 측정하지 않았다. 상한(320MB)은 그대로 두었고, 첫 배포 뒤 `docker stats`로 확인한다([메모리 예산](#메모리-예산)).
 - t3.small은 CPU 크레딧이 떨어지면 CPU가 눌려 CPU 알림이 길게 이어질 수 있다.
 

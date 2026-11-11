@@ -152,8 +152,9 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [0] }
-        # 토큰이 어긋나면 AI 호출이 전부 실패하므로 기다리지 않고 바로 알린다. 마지막 401 뒤 5분이 지나면 해결로 바뀐다.
-        for: 0s
+        # 토큰이 어긋나면 AI 호출이 전부 실패하므로 짧게 1분만 기다린다. 0초로 두면 Prometheus가 잠깐 재시작할 때
+        # 평가 오류(DatasourceError)가 대기 없이 바로 가서 1분을 둔다. 마지막 401 뒤 5분이 지나면 해결로 바뀐다.
+        for: 1m
         noDataState: OK
         execErrState: Error
         annotations:
