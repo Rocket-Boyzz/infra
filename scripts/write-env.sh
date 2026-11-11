@@ -22,8 +22,9 @@ output_file="$2"
 # 없으면 서버가 기동하지 않는 키
 #   backend: DB 접속, JWT 서명 키(기본값 없음), S3 이미지 저장소(STORAGE_TYPE=s3이면 나머지 셋이 필요),
 #            CloudFront 원본 확인 값(ORIGIN_VERIFY_SECRET. 없으면 nginx가 검사 없이 열리지 않도록 배포를 멈춘다, ADR-054),
-#            Grafana 관리자 비밀번호(GRAFANA_ADMIN_PASSWORD. 없으면 Grafana가 기본 admin/admin으로 뜨지 않도록 배포를 멈춘다, ROC-142)
-REQUIRED_KEYS=(DB_URL DB_USERNAME DB_PASSWORD JWT_SECRET STORAGE_TYPE IMAGE_PUBLIC_BASE_URL S3_BUCKET S3_REGION ORIGIN_VERIFY_SECRET GRAFANA_ADMIN_PASSWORD)
+#            Grafana 관리자 비밀번호(GRAFANA_ADMIN_PASSWORD. 없으면 Grafana가 기본 admin/admin으로 뜨지 않도록 배포를 멈춘다, ROC-142),
+#            Slack Incoming Webhook 주소(SLACK_WEBHOOK_URL. 비면 알림 수신처 설정이 틀려 Grafana가 기동하지 못하므로 배포를 먼저 멈춘다, ROC-143)
+REQUIRED_KEYS=(DB_URL DB_USERNAME DB_PASSWORD JWT_SECRET STORAGE_TYPE IMAGE_PUBLIC_BASE_URL S3_BUCKET S3_REGION ORIGIN_VERIFY_SECRET GRAFANA_ADMIN_PASSWORD SLACK_WEBHOOK_URL)
 
 # 값 형식을 검사하는 키. nginx 설정 파일에 그대로 들어가므로 영문자·숫자 32~128자만 받는다(Terraform random_password 형식, nginx map_hash_bucket_size 256에 맞춘 상한).
 # 따옴표·$·; 같은 문자가 설정을 깨거나 바꾸지 못하게 하고, 짧은 값을 막는다.
@@ -34,6 +35,11 @@ NGINX_SECRET_PATTERN='^[A-Za-z0-9]{32,128}$'
 # 12자 이상 128자 이하, 영문자·숫자와 + / = . _ - 만 받는다. openssl rand -base64 24 같은 값이 통과한다.
 GRAFANA_PASSWORD_KEYS=(GRAFANA_ADMIN_PASSWORD)
 GRAFANA_PASSWORD_PATTERN='^[A-Za-z0-9+/=._-]{12,128}$'
+
+# Slack Incoming Webhook 주소 형식(ROC-143). 주소 자체가 비밀값이라 틀린 경우에도 값은 출력하지 않는다.
+# https://hooks.slack.com/services/ 뒤에 영문자·숫자·/·_·-만 받는다(따옴표·공백·$·#은 .env와 Grafana 설정을 깨뜨린다).
+SLACK_WEBHOOK_KEYS=(SLACK_WEBHOOK_URL)
+SLACK_WEBHOOK_PATTERN='^https://hooks\.slack\.com/services/[A-Za-z0-9/_-]+$'
 
 if [[ ! -f "$example_file" ]]; then
   echo "목록 파일이 없습니다: $example_file" >&2
@@ -75,6 +81,12 @@ for key in "${keys[@]}"; do
   for password_key in "${GRAFANA_PASSWORD_KEYS[@]}"; do
     if [[ "$key" == "$password_key" && ! "$value" =~ $GRAFANA_PASSWORD_PATTERN ]]; then
       echo "오류: $key 값은 영문자·숫자와 + / = . _ - 만, 12~128자여야 합니다." >&2
+      exit 1
+    fi
+  done
+  for slack_key in "${SLACK_WEBHOOK_KEYS[@]}"; do
+    if [[ "$key" == "$slack_key" && ! "$value" =~ $SLACK_WEBHOOK_PATTERN ]]; then
+      echo "오류: $key 값은 https://hooks.slack.com/services/ 로 시작하는 Slack Incoming Webhook 주소여야 합니다." >&2
       exit 1
     fi
   done
