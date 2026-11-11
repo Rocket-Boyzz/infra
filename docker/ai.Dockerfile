@@ -17,7 +17,10 @@ COPY pyproject.toml uv.lock .python-version ./
 RUN uv sync --locked --no-dev --no-install-project
 
 COPY app app
-RUN useradd --system --uid 10001 --no-create-home app
+# /app/var는 월 예산 누적 파일(ai_budget.json)을 쓰는 자리다(ROC-294). /app은 root 소유라 app 사용자가 폴더를 만들지 못하므로
+# 여기서 app 소유로 미리 만든다. 이름 있는 볼륨은 처음 만들어질 때 이미지 폴더의 소유자를 따라가므로(compose의 ai_var),
+# 이 폴더가 app 소유여야 볼륨에도 쓸 수 있다.
+RUN useradd --system --uid 10001 --no-create-home app     && install -d -o app -g app /app/var
 USER app
 ENV PATH="/app/.venv/bin:$PATH"
 EXPOSE 8000
