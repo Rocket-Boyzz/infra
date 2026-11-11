@@ -149,14 +149,27 @@ jobs:
 
       # AI 서버 키 목록에 있는 값으로만 .env를 만든다(ROC-139). DB 키는 넘기지 않는다.
       # 비밀값은 Secrets, 모델·추적 설정은 Variables에서 읽는다. 비어 있으면 ai 기본값을 쓴다(ROC-177).
-      # AI_SERVICE_TOKEN은 backend와 같은 Secret이다. 아직 AI 서버가 읽지 않는다(ROC-185).
+      # AI_SERVICE_TOKEN은 backend와 같은 Secret이다. AI 서버가 /ai/v1/ 요청의 Bearer 토큰 검증에 쓴다(비우면 검증 안 함, ROC-185·ai ROC-193).
+      # 모델·시간 상한·월 예산은 ai .env.example의 키와 이름이 같다(ROC-294). AI_BUDGET_FILE은 compose가 볼륨 경로로 고정하므로 넘기지 않는다.
       - name: Write .env
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }}
           AI_SERVICE_TOKEN: ${{ secrets.AI_SERVICE_TOKEN }}
           INSIGHT_MODEL: ${{ vars.INSIGHT_MODEL }}
+          DECISION_MODEL: ${{ vars.DECISION_MODEL }}
+          IDEA_MODEL: ${{ vars.IDEA_MODEL }}
+          TREND_MODEL: ${{ vars.TREND_MODEL }}
+          TREND_REASONING_EFFORT: ${{ vars.TREND_REASONING_EFFORT }}
+          INTRO_DRAFT_MODEL: ${{ vars.INTRO_DRAFT_MODEL }}
+          INTRO_CHECK_MODEL: ${{ vars.INTRO_CHECK_MODEL }}
           LLM_TIMEOUT_SECONDS: ${{ vars.LLM_TIMEOUT_SECONDS }}
+          BANNED_JUDGE_MODE: ${{ vars.BANNED_JUDGE_MODE }}
+          BANNED_JUDGE_MODEL: ${{ vars.BANNED_JUDGE_MODEL }}
+          BANNED_JUDGE_INSIGHT_TIMEOUT_SECONDS: ${{ vars.BANNED_JUDGE_INSIGHT_TIMEOUT_SECONDS }}
+          BANNED_JUDGE_TREND_TIMEOUT_SECONDS: ${{ vars.BANNED_JUDGE_TREND_TIMEOUT_SECONDS }}
+          IDEA_WAIT_TTL_SECONDS: ${{ vars.IDEA_WAIT_TTL_SECONDS }}
+          AI_MONTHLY_BUDGET_USD: ${{ vars.AI_MONTHLY_BUDGET_USD }}
           LANGSMITH_TRACING: ${{ vars.LANGSMITH_TRACING }}
           LANGSMITH_PROJECT: ${{ vars.LANGSMITH_PROJECT }}
           LANGSMITH_WORKSPACE_ID: ${{ vars.LANGSMITH_WORKSPACE_ID }}

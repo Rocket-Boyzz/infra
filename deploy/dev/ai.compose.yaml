@@ -15,9 +15,24 @@ services:
       - "8000:8000"
     environment:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # 모델(INSIGHT_MODEL~BANNED_JUDGE_MODEL)·시간 상한·BANNED_JUDGE_MODE는 비우면 ai 기본값을 쓴다(ROC-294, 값은 GitHub dev Variables).
       INSIGHT_MODEL: ${INSIGHT_MODEL:-}
+      DECISION_MODEL: ${DECISION_MODEL:-}
+      IDEA_MODEL: ${IDEA_MODEL:-}
+      TREND_MODEL: ${TREND_MODEL:-}
+      TREND_REASONING_EFFORT: ${TREND_REASONING_EFFORT:-}
+      INTRO_DRAFT_MODEL: ${INTRO_DRAFT_MODEL:-}
+      INTRO_CHECK_MODEL: ${INTRO_CHECK_MODEL:-}
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-}
-      # backend가 보내는 서비스 토큰. 아직 ai 서버가 읽지 않는다(검증은 ai가 넣을 때 시작).
+      BANNED_JUDGE_MODE: ${BANNED_JUDGE_MODE:-}
+      BANNED_JUDGE_MODEL: ${BANNED_JUDGE_MODEL:-}
+      BANNED_JUDGE_INSIGHT_TIMEOUT_SECONDS: ${BANNED_JUDGE_INSIGHT_TIMEOUT_SECONDS:-}
+      BANNED_JUDGE_TREND_TIMEOUT_SECONDS: ${BANNED_JUDGE_TREND_TIMEOUT_SECONDS:-}
+      IDEA_WAIT_TTL_SECONDS: ${IDEA_WAIT_TTL_SECONDS:-}
+      # 월 예산 상한(USD). 비우면 ai 기본 20, 0이면 거절하지 않는다.
+      AI_MONTHLY_BUDGET_USD: ${AI_MONTHLY_BUDGET_USD:-}
+      # backend가 보내는 서비스 토큰(공통 ADR-034, ADR-045). ai가 /ai/v1/ 요청의 Bearer 토큰을 이 값과 비교한다(ai ROC-193).
+      # 비우면 ai는 검증하지 않고 시작할 때 경고 로그만 남긴다. backend와 같은 값이어야 한다.
       AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:-}
       LANGSMITH_TRACING: ${LANGSMITH_TRACING:-}
       LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
@@ -78,3 +93,4 @@ services:
       timeout: 3s
       retries: 3
       start_period: 5s
+

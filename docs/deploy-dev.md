@@ -74,13 +74,13 @@ Secrets:
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | 구글 로그인 키. 선택 | backend. `*_CLIENT_ID`는 프론트 빌드에도 넘김 |
 | `NAVER_DATALAB_CLIENT_ID`, `NAVER_DATALAB_CLIENT_SECRET` | 네이버 데이터랩 쇼핑인사이트 키. 네이버 API Hub(네이버 클라우드)에서 발급한 API Key ID·API Key(ROC-226). 위 네이버 로그인 키(네이버 개발자센터)와 다른 키다. 선택(비워도 backend는 뜨고 항목이 failed(AUTH)로 처리됨) | backend |
 | `NAVER_SEARCHAD_CUSTOMER_ID`, `NAVER_SEARCHAD_API_KEY`, `NAVER_SEARCHAD_SECRET_KEY` | 네이버 검색광고 API 키(월간 검색 수, 공통 ADR-025). 선택(셋 중 하나라도 비면 월간 검색 수 조회 없이 `searchVolume`이 빈 배열) | backend |
-| `OPENAI_API_KEY` | OpenAI 키. 아직 쓰는 곳이 없으면 비워 둬도 된다 | AI |
+| `OPENAI_API_KEY` | OpenAI 키. AI 서버의 모든 LLM 호출이 쓴다. 비우면 LLM 호출이 실패한다 | AI |
 | `LANGSMITH_API_KEY` | LangSmith 키(ADR-019). 선택(비우면 실행 추적을 보내지 않음) | AI |
 | `ORIGIN_VERIFY_SECRET` | CloudFront가 backend 원본에 붙이는 비밀 헤더 값. `terraform output -raw origin_verify_secret`. 영문자·숫자 32~128자. **필수**: 없으면 backend 배포가 멈춘다. 등록 순서는 [CloudFront 원본 확인](#cloudfront-원본-확인-x-origin-verify) | backend |
 | `ORIGIN_VERIFY_SECRET_NEXT` | 위 값을 교체할 때만 쓰는 새 값. 평소에는 만들지 않는다(없거나 비면 `ORIGIN_VERIFY_SECRET`과 같게 취급) | backend |
 | `GRAFANA_ADMIN_PASSWORD` | Grafana 관리자(`admin`) 비밀번호. `openssl rand -base64 24` 결과. 12~128자, 영문자·숫자와 `+ / = . _ -` 만(따옴표·`$`·`#`·공백은 `.env`를 깨뜨려 배포가 거절한다). **필수**: 없으면 backend 배포가 멈춘다. 등록 순서와 바꾸는 방법은 [Grafana](#grafana) | backend |
 | `SLACK_WEBHOOK_URL` | Grafana 알림을 보낼 Slack Incoming Webhook 주소(팀 워크스페이스 rocketboyzz의 채널 `C0CGGNLT8N7`). `https://hooks.slack.com/services/...` 형식만 받는다. 주소 자체가 비밀값이다. **필수**: 없거나 형식이 틀리면 backend 배포가 멈춘다. 발급·등록 순서는 [알림](#알림-grafana--slack) | backend |
-| `AI_SERVICE_TOKEN` | backend → AI 서버 서비스 토큰(공통 ADR-034). 두 서버에 같은 값을 넣는다. `openssl rand -base64 48` 결과. 선택: 비우면 backend가 Authorization 헤더 없이 부른다. AI 서버는 아직 이 값을 검증하지 않는다 | backend, AI |
+| `AI_SERVICE_TOKEN` | backend → AI 서버 서비스 토큰(공통 ADR-034). 두 서버에 같은 값을 넣는다. `openssl rand -base64 48` 결과. 선택: 비우면 backend가 Authorization 헤더 없이 부르고, AI 서버는 `/ai/v1/` 검증을 하지 않는다(시작할 때 경고 로그만 남김). 값이 있으면 AI 서버가 Bearer 토큰을 이 값과 비교한다(ai ROC-193) | backend, AI |
 | `APP_REPOS_TOKEN` | backend·ai·frontend 저장소 Contents 읽기 권한만 준 fine-grained 토큰(비공개 저장소 checkout용) | 워크플로 |
 
 ```bash
@@ -91,18 +91,39 @@ terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocke
 - 프론트는 `VITE_API_BASE_URL`을 비워서 빌드한다. 앱이 같은 출처의 `/api/v1`을 부르고, CloudFront가 `/api/*`를 backend로 보낸다.
 - backend의 이미지 저장소(`STORAGE_TYPE=s3`, `S3_BUCKET`, `S3_REGION`, `IMAGE_PUBLIC_BASE_URL`)와 소셜 로그인 콜백 주소(`OAUTH_ALLOWED_REDIRECT_URIS`), AI 서버 주소(`AI_BASE_URL`)는 Secrets가 아니다. 워크플로가 위 Variables(`IMAGE_BUCKET`, `AWS_REGION`, `DEV_BASE_URL`, `AI_INTERNAL_URL`)로 채운다.
   - 콜백 주소: `<DEV_BASE_URL>/oauth/callback/kakao`, `.../naver`, `.../google`. 소셜 로그인을 쓰려면 각 제공자 개발자 콘솔에 같은 주소를 등록한다.
-- AI 서버 설정 중 비밀값이 아닌 5개는 `dev` Environment의 Variables에 직접 넣는다(Terraform 출력에는 없다). 모두 선택이고, 비우면 ai 기본값을 쓴다.
+- AI 서버 설정 중 비밀값이 아닌 17개는 `dev` Environment의 Variables에 직접 넣는다(Terraform 출력에는 없다). 모두 선택이고, 비우면 ai 기본값을 쓴다. 키 이름과 설명은 ai 레포 `.env.example`과 같다(`env/dev.ai.env.example`). 팀이 정한 값(ROC-294)은 아래 표의 "등록할 값"이다.
 
-  | 이름 | 값 | 비울 때 |
-  |---|---|---|
-  | `INSIGHT_MODEL` | 인사이트 모델(LiteLLM `공급자/모델` 형식) | `openai/gpt-5-mini` |
-  | `LLM_TIMEOUT_SECONDS` | LLM 호출 한 번의 시간 상한(초) | 60 |
-  | `LANGSMITH_TRACING` | `true`면 실행 추적을 보낸다(`LANGSMITH_API_KEY`도 있어야 함) | 보내지 않음 |
-  | `LANGSMITH_PROJECT` | 추적이 쌓일 LangSmith 프로젝트 이름 | default 프로젝트 |
-  | `LANGSMITH_WORKSPACE_ID` | 조직 단위 API 키일 때 워크스페이스 ID. 워크스페이스 전용 키면 비움 | - |
+  | 이름 | 값 | 비울 때 | 등록할 값 |
+  |---|---|---|---|
+  | `INSIGHT_MODEL` | 인사이트 모델(LiteLLM `공급자/모델` 형식) | `openai/gpt-6-luna` | `openai/gpt-6-luna` |
+  | `DECISION_MODEL` | 카테고리 분류 모델(OpenAI Decisions API 직접 호출이라 공급자 없이 모델 이름만) | `gpt-6-luna` | `gpt-6-luna` |
+  | `IDEA_MODEL` | 1차 분석 요소 분해 모델 | `openai/gpt-6-luna` | `openai/gpt-6-luna` |
+  | `TREND_MODEL` | 트렌드 해석 모델(JSON 스키마 strict 구조화 출력 지원 필요) | `openai/gpt-6-luna` | `openai/gpt-6-luna` |
+  | `TREND_REASONING_EFFORT` | 트렌드 해석 생각 정도(`minimal`·`low`·`medium`·`high`). 비우거나 `none`이면 보내지 않음 | `none` | `none` |
+  | `INTRO_DRAFT_MODEL` | 상품 설명 초안 모델(같은 조건) | `openai/gpt-6-luna` | `openai/gpt-6-luna` |
+  | `INTRO_CHECK_MODEL` | 설명 초안 부적절 내용 검사 모델(같은 조건) | `openai/gpt-6-luna` | `openai/gpt-6-luna` |
+  | `LLM_TIMEOUT_SECONDS` | LLM 호출 한 번의 시간 상한(초) | 60 | `60` |
+  | `BANNED_JUDGE_MODE` | 금지 표현 LLM 판정. `warn`은 판정해 기록만, `off`는 부르지 않음. 그 밖의 값은 `off`로 보고 경고 로그 | `warn` | `warn` |
+  | `BANNED_JUDGE_MODEL` | 금지 표현 판정 모델(같은 조건) | `openai/gpt-6-luna` | `openai/gpt-6-luna` |
+  | `BANNED_JUDGE_INSIGHT_TIMEOUT_SECONDS` | 인사이트 판정 호출 한 번의 시간 상한(초). 넘으면 건너뜀 | 15 | `15` |
+  | `BANNED_JUDGE_TREND_TIMEOUT_SECONDS` | 트렌드 판정 호출 한 번의 시간 상한(초) | 25 | `25` |
+  | `IDEA_WAIT_TTL_SECONDS` | 1차 분석이 네이버 조회 결과를 기다리는 시간(초) | 1800 | `1800` |
+  | `AI_MONTHLY_BUDGET_USD` | 한국 시간 기준 이번 달 LLM 누적 비용(USD) 상한. 넘으면 새 생성 요청을 503 `AI_BUDGET_EXCEEDED`로 거절. 0이면 거절하지 않음 | 20 | `20` |
+  | `LANGSMITH_TRACING` | `true`면 실행 추적을 보낸다(`LANGSMITH_API_KEY`도 있어야 함) | 보내지 않음 | - |
+  | `LANGSMITH_PROJECT` | 추적이 쌓일 LangSmith 프로젝트 이름 | default 프로젝트 | - |
+  | `LANGSMITH_WORKSPACE_ID` | 조직 단위 API 키일 때 워크스페이스 ID. 워크스페이스 전용 키면 비움 | - | - |
+
+  `AI_BUDGET_FILE`은 Variable로 만들지 않는다. compose가 `/app/var/ai_budget.json`으로 고정한다(아래 예산 파일 볼륨).
 
   ```bash
   gh variable set LANGSMITH_TRACING --env dev --body true -R Rocket-Boyzz/infra
+  ```
+
+- **월 예산 누적 파일 볼륨(ROC-294):** AI 서버는 이번 달 LLM 누적 비용을 `/app/var/ai_budget.json`에 적는다. compose의 이름 있는 볼륨 `ai_var`(서버에서는 `naeil-dev-ai_ai_var`)가 이 폴더에 붙어 있어서 재배포·재시작·컨테이너 재생성에도 남는다(`deploy.sh`는 `down -v`를 하지 않는다). 볼륨을 지우면(`docker compose down -v`, `docker volume rm`) 이번 달 누적이 0으로 돌아가 상한 검사가 처음부터 다시 센다. 볼륨이 없으면(마운트 전 이미지) ai가 쓰기 실패 경고를 남기고 메모리로만 센다.
+
+  ```bash
+  # SSM Session Manager로 AI 서버에 들어가 확인한다.
+  docker compose -p naeil-dev-ai exec ai cat /app/var/ai_budget.json
   ```
 
 마지막으로 저장소 변수(Repository variables) `DEV_DEPLOY_ENABLED`를 `true`로 둔다. 이 값이 없으면 워크플로는 실행되지만 작업을 모두 건너뛴다.
@@ -674,7 +695,7 @@ jobs:
 - **CloudFront를 거쳐 오는 남용 제한:** 요청 수 제한은 정하지 않았다(ADR-054 범위 밖).
 - **AI 서버 프라이빗 서브넷:** NAT Gateway나 VPC 엔드포인트가 없어 AI EC2도 퍼블릭 서브넷에 두고(이미지 pull용 외부 연결), 들어오는 요청은 보안 그룹으로 backend 서버만 허용한다.
 - **backend가 AI를 부르는 API:** AI 서버 주소(`AI_BASE_URL`, Variable `AI_INTERNAL_URL`)와 서비스 토큰(`AI_SERVICE_TOKEN`)은 backend에 넣었다(ROC-185). 실제로 AI를 부르는 기능은 ROC-186이 배포될 때부터 동작한다. 그 전에는 backend 컨테이너 네트워크에서 AI를 직접 불러 연결을 확인한다.
-- **AI 서버의 서비스 토큰 검증:** `AI_SERVICE_TOKEN`을 AI 서버 `.env`에도 넣지만 ai 서버는 아직 읽지 않는다(ai 레포 `.env.example`에 없고 검증 코드도 없음, ai 쪽 Task 없음). ai가 검증을 넣을 때 같은 이름과 Bearer 형식을 쓰기로 했다(공통 ADR-045).
+- **AI 서버의 서비스 토큰 검증:** `AI_SERVICE_TOKEN`을 AI 서버 `.env`에도 넣고, ai 서버가 `/ai/v1/` 요청의 Bearer 토큰을 이 값과 비교한다(ai ROC-193, 공통 ADR-045). 값이 비어 있으면 검증하지 않는다. 두 서버의 값이 다르면 401이 나고 Grafana 알림이 온다.
 - **소셜 로그인 콜백 화면:** frontend develop에 `/oauth/callback/*` 화면이 아직 없다. 생기면 각 제공자 콘솔에 dev 콜백 주소를 등록한다.
 - **backend의 네이버 트렌드 API 키:** 키 5개(`NAVER_DATALAB_*`, `NAVER_SEARCHAD_*`)는 목록·compose·워크플로에 연결했다(ROC-145). 값이 없으면 `write-env.sh`가 경고만 하고 건너뛴다. 실제 값은 위 Secrets 표대로 사용자가 등록해야 동작하고, 등록하기 전에는 데이터랩 항목이 failed(AUTH), 월간 검색 수는 빈 배열로 나온다.
 - **Terraform 상태 공유:** 로컬 상태 파일. 여러 명이 적용하게 되면 S3 backend로 옮긴다.
