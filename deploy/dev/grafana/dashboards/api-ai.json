@@ -233,7 +233,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(rate(http_server_requests_seconds_count{job=\"backend\",uri=~\"/api/.*\",status=~\"5..\"}[5m]))/sum(rate(http_server_requests_seconds_count{job=\"backend\",uri=~\"/api/.*\"}[5m]))",
+          "expr": "(sum(rate(http_server_requests_seconds_count{job=\"backend\",uri=~\"/api/.*\",status=~\"5..\"}[5m])) or vector(0))/(sum(rate(http_server_requests_seconds_count{job=\"backend\",uri=~\"/api/.*\"}[5m])) > 0)",
           "legendFormat": "__auto",
           "refId": "A",
           "range": true
@@ -309,7 +309,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(rate(http_server_requests_seconds_bucket{job=\"backend\",uri=~\"/api/.*\",le=\"3.0\"}[5m]))/sum(rate(http_server_requests_seconds_count{job=\"backend\",uri=~\"/api/.*\"}[5m]))",
+          "expr": "sum(rate(http_server_requests_seconds_bucket{job=\"backend\",uri=~\"/api/.*\",le=\"3.0\"}[5m]))/(sum(rate(http_server_requests_seconds_count{job=\"backend\",uri=~\"/api/.*\"}[5m])) > 0)",
           "legendFormat": "__auto",
           "refId": "A",
           "range": true
@@ -509,7 +509,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(rate(http_requests_total{job=\"ai\",path=~\"/ai/.*\",status=~\"5..\"}[5m]))/sum(rate(http_requests_total{job=\"ai\",path=~\"/ai/.*\"}[5m]))",
+          "expr": "(sum(rate(http_requests_total{job=\"ai\",path=~\"/ai/.*\",status=~\"5..\"}[5m])) or vector(0))/(sum(rate(http_requests_total{job=\"ai\",path=~\"/ai/.*\"}[5m])) > 0)",
           "legendFormat": "__auto",
           "refId": "A",
           "range": true
@@ -712,7 +712,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(increase(ai_jobs_total{status=\"FAILED\"}[1h]))/sum(increase(ai_jobs_total[1h]))",
+          "expr": "(sum(increase(ai_jobs_total{status=\"FAILED\"}[1h])) or vector(0))/(sum(increase(ai_jobs_total{status=~\"COMPLETED|FAILED\"}[1h])) > 0)",
           "legendFormat": "__auto",
           "refId": "A",
           "range": true
@@ -1006,7 +1006,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(rate(http_server_requests_seconds_count{job=\"backend\",uri=~\"/api/.*\",status=~\"5..\"}[5m]))/sum(rate(http_server_requests_seconds_count{job=\"backend\",uri=~\"/api/.*\"}[5m]))",
+          "expr": "(sum(rate(http_server_requests_seconds_count{job=\"backend\",uri=~\"/api/.*\",status=~\"5..\"}[5m])) or vector(0))/(sum(rate(http_server_requests_seconds_count{job=\"backend\",uri=~\"/api/.*\"}[5m])) > 0)",
           "legendFormat": "5xx 서버 오류",
           "refId": "A",
           "range": true
@@ -1017,7 +1017,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(rate(http_server_requests_seconds_count{job=\"backend\",uri=~\"/api/.*\",status=~\"4..\"}[5m]))/sum(rate(http_server_requests_seconds_count{job=\"backend\",uri=~\"/api/.*\"}[5m]))",
+          "expr": "(sum(rate(http_server_requests_seconds_count{job=\"backend\",uri=~\"/api/.*\",status=~\"4..\"}[5m])) or vector(0))/(sum(rate(http_server_requests_seconds_count{job=\"backend\",uri=~\"/api/.*\"}[5m])) > 0)",
           "legendFormat": "4xx 요청 오류",
           "refId": "B",
           "range": true
@@ -1091,7 +1091,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(rate(http_server_requests_seconds_bucket{job=\"backend\",uri=~\"/api/.*\",le=\"3.0\"}[5m]))/sum(rate(http_server_requests_seconds_count{job=\"backend\",uri=~\"/api/.*\"}[5m]))",
+          "expr": "sum(rate(http_server_requests_seconds_bucket{job=\"backend\",uri=~\"/api/.*\",le=\"3.0\"}[5m]))/(sum(rate(http_server_requests_seconds_count{job=\"backend\",uri=~\"/api/.*\"}[5m])) > 0)",
           "legendFormat": "3초 안",
           "refId": "A",
           "range": true
@@ -1985,7 +1985,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(rate(http_requests_total{job=\"ai\",path=~\"/ai/.*\",status=~\"5..\"}[5m]))/sum(rate(http_requests_total{job=\"ai\",path=~\"/ai/.*\"}[5m]))",
+          "expr": "(sum(rate(http_requests_total{job=\"ai\",path=~\"/ai/.*\",status=~\"5..\"}[5m])) or vector(0))/(sum(rate(http_requests_total{job=\"ai\",path=~\"/ai/.*\"}[5m])) > 0)",
           "legendFormat": "5xx",
           "refId": "A",
           "range": true
@@ -2202,7 +2202,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (type)(increase(ai_jobs_total{status=\"FAILED\"}[1h]))/sum by (type)(increase(ai_jobs_total[1h]))",
+          "expr": "(sum by (type)(increase(ai_jobs_total{status=\"FAILED\"}[1h])) or 0*sum by (type)(increase(ai_jobs_total{status=~\"COMPLETED|FAILED\"}[1h])))/(sum by (type)(increase(ai_jobs_total{status=~\"COMPLETED|FAILED\"}[1h])) > 0)",
           "legendFormat": "{{type}}",
           "refId": "A",
           "range": true
