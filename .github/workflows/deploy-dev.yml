@@ -55,7 +55,7 @@ concurrency:
   group: deploy-dev-${{ github.event_name == 'workflow_dispatch' && inputs.services || github.event.client_payload.backend_ref && 'backend' || github.event.client_payload.ai_ref && 'ai' || github.event.client_payload.frontend_ref && 'frontend' || 'all' }}
   cancel-in-progress: false
 
-# 작업은 조직 변수 CI_RUNS_ON으로 실행할 곳을 고른다. 비우면 GitHub 서버(ubuntu-latest), 지금은 팀 맥미니 ["self-hosted","macmini"](qa docs/test-env.md "실행할 곳").
+# 작업은 레포 변수 CI_RUNS_ON으로 실행할 곳을 고른다. 비우면 GitHub 서버(ubuntu-latest), 지금은 팀 맥미니 ["self-hosted","macmini"](qa docs/test-env.md "실행할 곳").
 # 맥미니에는 bash 4 이상(scripts의 declare -A·mapfile)과 aws CLI를 Homebrew로 설치해 두었다.
 env:
   IMAGE_TAG: ${{ github.run_id }}-${{ github.run_attempt }}
