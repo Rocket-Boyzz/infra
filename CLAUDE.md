@@ -38,8 +38,8 @@ bash(Windows는 Git Bash) 기준이다.
 - Terraform 검사: `cd terraform/dev && terraform fmt -check -recursive && terraform validate && terraform plan`
 - 스크립트 문법: `bash -n scripts/*.sh deploy/dev/deploy.sh`
 - 이미지 빌드(앱 레포가 옆 폴더에 있을 때): `docker build -f infra/docker/backend.Dockerfile backend/`, `docker build -f infra/docker/ai.Dockerfile ai/`
-- compose 확인(이미지 변수는 아무 값이나): `BACKEND_IMAGE=check ORIGIN_VERIFY_SECRET=checkcheckcheckcheckcheckcheck00 docker compose -f deploy/dev/backend.compose.yaml config`, `AI_IMAGE=check docker compose -f deploy/dev/ai.compose.yaml config`
-  - backend는 `ORIGIN_VERIFY_SECRET`이 없으면 config가 실패한다(공통 ADR-054). `config` 출력에 이 값이 그대로 찍히므로 더미 값만 쓴다.
+- compose 확인(이미지 변수는 아무 값이나): `BACKEND_IMAGE=check ORIGIN_VERIFY_SECRET=checkcheckcheckcheckcheckcheck00 GRAFANA_ADMIN_PASSWORD=checkcheckcheck01 docker compose -f deploy/dev/backend.compose.yaml config`, `AI_IMAGE=check docker compose -f deploy/dev/ai.compose.yaml config`
+  - backend는 `ORIGIN_VERIFY_SECRET`(공통 ADR-054)·`GRAFANA_ADMIN_PASSWORD`(공통 ADR-065) 둘 중 하나라도 없으면 config가 실패한다. `config` 출력에 이 값이 그대로 찍히므로 더미 값만 쓴다.
 - 배포 후 확인: `scripts/smoke-dev.sh` (또는 `Deploy dev` 워크플로의 Smoke Test)
 
 ## 이 저장소에서 지킬 것

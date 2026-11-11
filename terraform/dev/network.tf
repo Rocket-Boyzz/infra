@@ -93,6 +93,17 @@ resource "aws_vpc_security_group_ingress_rule" "ai_from_backend" {
   to_port                      = 8000
 }
 
+# AI 서버의 node_exporter(9100)를 backend 서버의 Prometheus가 읽는다. 출처는 backend 보안 그룹뿐이다.
+# 규칙 설명(description)은 AWS가 영문·숫자·일부 기호만 받는다.
+resource "aws_vpc_security_group_ingress_rule" "ai_node_exporter_from_backend" {
+  security_group_id            = aws_security_group.server["ai"].id
+  referenced_security_group_id = aws_security_group.server["backend"].id
+  ip_protocol                  = "tcp"
+  from_port                    = 9100
+  to_port                      = 9100
+  description                  = "node_exporter 9100 from backend (Prometheus)"
+}
+
 resource "aws_vpc_security_group_egress_rule" "server_all" {
   for_each = aws_security_group.server
 

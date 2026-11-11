@@ -24,7 +24,7 @@
 scripts/write-env.sh env/dev.backend.env.example .env
 ```
 
-- 목록에 있는 필수 키(`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, 이미지 저장소 4개)의 값이 비어 있으면 실패한다. 필수 키 목록은 `scripts/write-env.sh`의 `REQUIRED_KEYS`에 있다.
+- 목록에 있는 필수 키(`DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `JWT_SECRET`, 이미지 저장소 4개, `ORIGIN_VERIFY_SECRET`, `GRAFANA_ADMIN_PASSWORD`)의 값이 비어 있으면 실패한다. 필수 키 목록은 `scripts/write-env.sh`의 `REQUIRED_KEYS`에 있다.
 - 나머지 키는 비어 있으면 경고만 하고 건너뛴다(아직 사용처가 정해지지 않은 키).
 - 값은 출력하지 않고 키 이름만 출력한다. 만들어진 `.env`는 권한 600이다.
 
@@ -32,7 +32,7 @@ scripts/write-env.sh env/dev.backend.env.example .env
 
 CloudFront·S3(프론트) → backend EC2 → AI EC2, RDS PostgreSQL 구성을 Terraform으로 만들고, `Deploy dev` 워크플로로 배포한다. backend와 AI 서버는 서로 다른 EC2에서 실행한다. 앱 레포 develop에 push되면 그 서비스만 배포한다(앱 레포에 요청 워크플로 추가 필요). 설정·배포·확인 방법은 [docs/deploy-dev.md](docs/deploy-dev.md)에 있다.
 
-backend 서버에서 Prometheus가 backend·AI 메트릭을 15초마다 수집한다. 화면은 서버 안(`127.0.0.1:9090`)에만 열려 있고 SSM 포트 포워딩으로 본다. 보는 방법과 설정 바꾸는 법은 [Prometheus](docs/deploy-dev.md#prometheus)에 있다.
+backend 서버에서 Prometheus가 backend·AI 메트릭과 두 서버의 자원(node-exporter)을 15초마다 수집하고, Grafana가 대시보드(API·AI, 서버 자원)로 보여 준다. 두 화면은 서버 안(`127.0.0.1:9090`, `127.0.0.1:3000`)에만 열려 있고 SSM 포트 포워딩으로 본다. 보는 방법과 설정 바꾸는 법은 [Prometheus](docs/deploy-dev.md#prometheus), [Grafana](docs/deploy-dev.md#grafana)에 있다. Grafana 관리자 비밀번호 Secret(`GRAFANA_ADMIN_PASSWORD`)은 필수다.
 
 주소: 홈페이지 `https://naeil-market.kro.kr`(화면·API), API 전용 `https://api.naeil-market.kro.kr`(`/api/*`, `/actuator/health`만). 도메인 연결을 마친 뒤부터 쓸 수 있다. 도메인은 내도메인.한국에서 관리한다. 연결 방법은 [도메인 연결](docs/deploy-dev.md#3-도메인-연결-내도메인한국).
 
@@ -40,7 +40,7 @@ backend 서버에서 Prometheus가 backend·AI 메트릭을 15초마다 수집�
 |---|---|
 | `terraform/dev/` | AWS dev 환경 |
 | `docker/` | backend·ai 이미지 |
-| `deploy/dev/` | 서버별 compose, 서버에서 실행하는 배포 스크립트, 서버로 함께 보내는 설정 파일(`prometheus.yml`, 목록은 `backend.files`) |
+| `deploy/dev/` | 서버별 compose, 서버에서 실행하는 배포 스크립트, 서버로 함께 보내는 설정 파일(`prometheus.yml`, `grafana/`, 목록은 `backend.files`) |
 | `.github/workflows/deploy-dev.yml` | 배포 워크플로 |
 
 ## 아직 정하지 않은 것

@@ -77,7 +77,7 @@ description: 내일의 장 infra 저장소 규칙(Terraform·Dockerfile·compose
 | Terraform | `terraform fmt -check -recursive`, `terraform validate`, `terraform plan` (요약을 PR 본문에) |
 | 셸 스크립트 | `bash -n <파일>`, 있으면 `shellcheck` |
 | Dockerfile | `docker build` |
-| compose | backend: `BACKEND_IMAGE=check ORIGIN_VERIFY_SECRET=checkcheckcheckcheckcheckcheck00 docker compose -f <파일> config`, ai: `AI_IMAGE=check docker compose -f <파일> config`. 원본 비밀 값은 더미만 쓴다(`config` 출력에 그대로 찍힘, 공통 ADR-054) |
+| compose | backend: `BACKEND_IMAGE=check ORIGIN_VERIFY_SECRET=checkcheckcheckcheckcheckcheck00 GRAFANA_ADMIN_PASSWORD=checkcheckcheck01 docker compose -f <파일> config`, ai: `AI_IMAGE=check docker compose -f <파일> config`. 원본 비밀 값·Grafana 관리자 비밀번호는 더미만 쓴다(`config` 출력에 그대로 찍힘, 공통 ADR-054·065) |
 | 배포 동작 | 배포 후 `Deploy dev`의 Smoke Test 또는 `scripts/smoke-dev.sh` |
 
 - 테스트 규칙은 `CLAUDE.md`의 "테스트" 절(QA 초안)을 따른다. TC ID는 워크플로 job 이름이나 스크립트 주석에 남긴다.
