@@ -25,6 +25,18 @@ variable "create_github_oidc_provider" {
   default     = true
 }
 
+# 계정 이관(docs/account-migration.md)용. 계정마다 Terraform workspace를 따로 쓰고, 이 값으로 대상 계정을 고정한다.
+variable "allowed_account_id" {
+  description = "이 AWS 계정 ID(12자리)에만 apply를 허용한다. 빈 값이면 제한하지 않는다. 다른 계정의 자격 증명으로 실수로 실행하는 것을 막는다."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.allowed_account_id == "" || can(regex("^[0-9]{12}$", var.allowed_account_id))
+    error_message = "allowed_account_id는 12자리 숫자이거나 빈 값이어야 합니다."
+  }
+}
+
 variable "vpc_cidr" {
   description = "VPC CIDR"
   type        = string
@@ -78,6 +90,14 @@ variable "site_domain" {
   description = "홈페이지 주소. CloudFront가 화면(/)과 API(/api/*)를 모두 보낸다. 인증서의 기본 도메인이다."
   type        = string
   default     = "naeil-market.kro.kr"
+}
+
+# 같은 CloudFront 대체 도메인은 동시에 한 배포에만 붙을 수 있다(CNAMEAlreadyExists).
+# 계정을 옮길 때는 새 계정을 false로 먼저 만들고, 전환 때 옛 배포에서 떼고(옛 계정 false) 새 배포에 붙인다(새 계정 true).
+variable "attach_custom_domain" {
+  description = "CloudFront에 site_domain·api_domain 대체 도메인과 ACM 인증서를 연결할지 여부. false면 기본 *.cloudfront.net 주소만 쓰고 인증서 검증을 기다리지 않는다(인증서 자체는 만든다)."
+  type        = bool
+  default     = true
 }
 
 variable "api_domain" {

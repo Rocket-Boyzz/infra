@@ -28,6 +28,9 @@ locals {
 provider "aws" {
   region = var.region
 
+  # 다른 AWS 계정에 잘못 apply하는 것을 막는 안전장치. 빈 값이면 제한하지 않는다(docs/account-migration.md).
+  allowed_account_ids = var.allowed_account_id == "" ? null : [var.allowed_account_id]
+
   default_tags {
     tags = local.default_tags
   }
@@ -38,6 +41,8 @@ provider "aws" {
 provider "aws" {
   alias  = "us_east_1"
   region = "us-east-1"
+
+  allowed_account_ids = var.allowed_account_id == "" ? null : [var.allowed_account_id]
 
   default_tags {
     tags = local.default_tags

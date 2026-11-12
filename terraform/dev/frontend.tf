@@ -61,7 +61,8 @@ resource "aws_cloudfront_distribution" "this" {
   comment             = var.name
   default_root_object = "index.html"
   price_class         = "PriceClass_200"
-  aliases             = [var.site_domain, var.api_domain]
+  # attach_custom_domain=false(계정 이관 중)이면 대체 도메인 없이 기본 *.cloudfront.net 주소만 쓴다.
+  aliases = var.attach_custom_domain ? [var.site_domain, var.api_domain] : []
 
   origin {
     origin_id                = "frontend"
@@ -155,10 +156,12 @@ resource "aws_cloudfront_distribution" "this" {
 
   # 발급이 끝난 인증서만 연결되도록 검증 리소스의 ARN을 쓴다.
   # SNI 방식이라 추가 요금이 없다. 기본 *.cloudfront.net 주소는 CloudFront 기본 인증서로 계속 응답한다.
+  # attach_custom_domain=false이면 CloudFront 기본 인증서만 쓰고 ACM 인증서·검증 리소스를 참조하지 않는다.
   viewer_certificate {
-    acm_certificate_arn      = aws_acm_certificate_validation.cloudfront.certificate_arn
-    ssl_support_method       = "sni-only"
-    minimum_protocol_version = "TLSv1.2_2021"
+    cloudfront_default_certificate = var.attach_custom_domain ? null : true
+    acm_certificate_arn            = var.attach_custom_domain ? one(aws_acm_certificate_validation.cloudfront[*].certificate_arn) : null
+    ssl_support_method             = var.attach_custom_domain ? "sni-only" : null
+    minimum_protocol_version       = var.attach_custom_domain ? "TLSv1.2_2021" : null
   }
 }
 

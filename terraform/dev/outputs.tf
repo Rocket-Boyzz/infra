@@ -8,6 +8,11 @@ output "api_base_url" {
   value       = "https://${var.api_domain}"
 }
 
+output "custom_domain_attached" {
+  description = "CloudFront에 site_domain·api_domain이 붙어 있는지(attach_custom_domain). false면 cloudfront_domain 주소로만 접속한다."
+  value       = var.attach_custom_domain
+}
+
 output "cloudfront_domain" {
   description = "CloudFront 기본 도메인. https://<값> 으로도 화면·API에 접속할 수 있고, 내도메인.한국 접속 주소 CNAME의 값이다."
   value       = aws_cloudfront_distribution.this.domain_name
