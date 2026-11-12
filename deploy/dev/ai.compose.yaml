@@ -10,6 +10,11 @@ services:
   ai:
     image: ${AI_IMAGE:?AI_IMAGE가 .env에 없습니다}
     restart: unless-stopped
+    # 컨테이너 메모리 상한(ROC-144). 이전에는 상한이 없었다. 서버(t3.small, 1,909MiB)에 node-exporter(48m)와 OS 약 250MiB만 더 있어
+    # ai가 서버 메모리를 다 쓰는 일을 막으려는 것이다. 실측 RSS 최대 229MiB(7일, 2026-11-12)의 4배가 넘는 여유다.
+    # memswap_limit은 두지 않는다(스왑 허용). AI 작업 상태가 이 컨테이너의 메모리에만 있어 OOM으로 재시작하면 진행 중인 작업이 사라지므로,
+    # 상한에 닿았을 때 바로 죽이기보다 느려지더라도 서버의 스왑 2GB를 쓰게 둔다. 이 서버에는 스왑을 지켜야 할 다른 컨테이너가 없다.
+    mem_limit: 1g
     ports:
       # 보안 그룹이 backend 서버에서 오는 요청만 받는다(외부 비공개, ADR-001).
       - "8000:8000"

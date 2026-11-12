@@ -22,4 +22,8 @@ WORKDIR /app
 COPY --from=build /app.jar app.jar
 USER app
 EXPOSE 8080
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "app.jar"]
+# 힙 상한은 컨테이너 메모리 상한(compose의 mem_limit 960m, deploy/dev/backend.compose.yaml)의 60%다. 약 576MiB로, 7일 실측 최대 464MiB(ROC-144)보다 크다.
+# 나머지 40%는 힙 밖 몫이다(Metaspace·코드 캐시 등 비힙 최대 약 186MiB, 스레드 스택, JIT·GC 작업 메모리).
+# 컨테이너 안에서 MaxRAMPercentage는 서버 전체가 아니라 컨테이너 상한을 기준으로 계산된다. 이전의 75%는 상한이 없어 서버 전체(1,909MiB)의 75%, 약 1,434MiB였다.
+# ExitOnOutOfMemoryError는 힙이 모자라면 JVM을 멈춰 두지 않고 프로세스를 끝낸다. 그러면 compose의 restart: unless-stopped가 컨테이너를 다시 띄운다.
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=60", "-XX:+ExitOnOutOfMemoryError", "-jar", "app.jar"]
