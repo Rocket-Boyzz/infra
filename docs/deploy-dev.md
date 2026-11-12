@@ -320,6 +320,9 @@ SSM 포트 포워딩으로 내 PC의 `localhost:9090`을 서버의 `127.0.0.1:90
   docker compose -p naeil-dev-backend ps                                    # backend·edge·prometheus·grafana·node-exporter 모두 healthy
   docker stats --no-stream                                                  # 컨테이너별 MEM USAGE가 상한 안인지(backend 960MiB, grafana 384MiB, prometheus 256MiB, node-exporter 48MiB)
   free -m                                                                   # 서버 전체 메모리·스왑(Swap used가 계속 늘면 메모리 부족)
+  docker inspect -f '{{.State.OOMKilled}} {{.RestartCount}}' naeil-dev-backend-backend-1   # backend가 메모리 부족으로 죽었는지·재시작 횟수(false 0이 정상)
+  docker logs naeil-dev-backend-backend-1 2>&1 | grep 'Started'             # backend 기동 시간(재시작이 있었다면 여러 줄)
+  docker exec naeil-dev-backend-backend-1 java -XX:MaxRAMPercentage=60 -XX:+UseG1GC -XX:+PrintFlagsFinal -version 2>&1 | grep -E 'MaxHeapSize|UseG1GC'   # 컨테이너 상한 기준 힙 최대(603979776, 576MiB)·G1 확인. jcmd는 JRE 이미지에 없어 새 JVM으로 확인한다
   docker exec naeil-dev-backend-prometheus-1 du -sh /prometheus             # 보관 데이터 크기(2GB 상한)
   ```
 - 첫 배포 뒤 `docker stats`와 `free -m` 값을 보고 backend·Prometheus·Grafana 메모리 설정이 적절한지 판단한다. t3.small(2GB)에 스왑 2GB 구성이라 backend·nginx·Prometheus·Grafana·node-exporter가 함께 돈다([메모리 예산](#메모리-예산)).
@@ -398,7 +401,7 @@ infra 변경(ROC-142)을 되돌려 머지하고 두 서버를 배포한다. `--r
 | 항목 | 내용 |
 |---|---|
 | 이미지 | Docker Hub 공식 `grafana/grafana-oss`를 정확한 버전으로 고정(`backend.compose.yaml`). 디스크에 약 1.5GB를 쓴다(루트 디스크 30GB 안) |
-| 자원 | 메모리 상한 384MB, 스왑 없음(`memswap_limit`), Go 메모리 목표 320MiB(상한의 약 85%). 로컬 유휴 측정은 약 160MiB였으나 서버 실측(2026-11-12)에서 하루 사이 154MiB에서 274MiB로 늘어 이전 상한 320MB에 가까워져 384MB로 올렸다(ROC-144) |
+| 자원 | 메모리 상한 384MB, 스왑 없음(`memswap_limit`), Go 메모리 목표 320MiB(상한의 약 83%). 로컬 유휴 측정은 약 160MiB였으나 서버 실측(2026-11-12)에서 하루 사이 154MiB에서 274MiB로 늘어 이전 상한 320MB에 가까워져 384MB로 올렸다(ROC-144) |
 | 화면 | 서버 안 `127.0.0.1:3000`에만 연다. 서버 밖으로 열지 않는다 |
 | 로그인 | 사용자 `admin`, 비밀번호는 Secret `GRAFANA_ADMIN_PASSWORD`. 익명 접근·회원가입·조직 만들기는 꺼져 있다. 로그인에 5번 연속 실패하면 그 사용자는 몇 분 동안 잠긴다 |
 | 외부 호출 | 없다. 사용 통계·업데이트 확인·뉴스·Gravatar·외부 스냅샷·플러그인 자동 설치를 모두 껐다 |
@@ -603,10 +606,11 @@ backend 서버(t3.small, 메모리 1,909MB, 스왑 2GB)에서 컨테이너별 �
 | OS·Docker·SSM 에이전트 등 | - | 약 250MB |
 | **합계** | 상한 합 1,680MB + OS 약 250MB | 평소 사용 가능 메모리 400~700MB 예상(알림 기준 300MB) |
 
-- backend 상한 960MB의 산정: 힙 약 576MB(상한의 60%, 실측 최대 464MB보다 큼) + 힙 밖 약 190MB(비힙 최대 186MB) + 스레드 스택·JIT·GC 여유. `docker/backend.Dockerfile`이 `-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError`로 JVM을 띄우므로 힙이 모자라면 프로세스가 끝나고 `restart: unless-stopped`가 컨테이너를 다시 띄운다.
+- backend 상한 960MB의 산정: 힙 최대 약 576MB(상한의 60%, 실측 최대 464MB보다 큼) + 힙 밖. 힙 밖은 비힙 최대 186MB에 스레드 스택(스레드 82개)·GC 자료구조·direct buffer·malloc이 더해진다. 이전 프로세스 최대 832MB에서 힙이 최대 576MB까지 차면 약 870MB라 960MB와의 여유는 약 90MB(10%)로 넉넉하지 않다.
+- JVM 옵션은 `docker/backend.Dockerfile`의 `-XX:MaxRAMPercentage=60 -XX:+UseG1GC -XX:+ExitOnOutOfMemoryError`다. `UseG1GC`는 명시한 것이다. 메모리가 약 1,792MB 미만이면 JVM이 G1 대신 SerialGC를 고르는데, 지금까지 G1이었으므로 부하 시 일시정지 특성을 바꾸지 않으려는 것이다. 힙이 모자라면 프로세스가 끝나고 `restart: unless-stopped`가 컨테이너를 다시 띄운다. 다시 뜨는 동안 1~2분 502가 난다.
 - 모든 컨테이너가 동시에 상한까지 쓰면 1,680MB에 OS 250MB를 더해 서버 메모리(1,909MB)를 조금 넘는다. 상한은 폭주를 막는 안전선이고 평소 사용량은 훨씬 낮다. 모니터링 컨테이너와 backend는 스왑을 쓰지 않게 해(`memswap_limit`) 스왑으로 서버 전체가 느려지는 일을 막았다.
 - 판단 기준(권장): 새 상한 배포 뒤 며칠 `free -m`의 `available`이 300MB 아래로 반복해서 내려가거나 컨테이너 OOM 재시작이 보이면, 상한을 올리기 전에 Grafana를 AI 서버로 옮기거나 인스턴스 크기를 키우는 것을 사용자가 결정한다(고정 비용이 늘면 먼저 확인한다).
-- AI 서버(t3.small)는 ai 컨테이너 상한 1GB(실측 RSS 7일 최대 229MB)와 node-exporter 48MB다. ai는 `memswap_limit`을 두지 않아 상한에 닿으면 서버의 스왑을 쓴다. AI 작업 상태가 컨테이너 메모리에만 있어 OOM으로 재시작하면 진행 중인 작업이 사라지기 때문이다.
+- AI 서버(t3.small)는 ai 컨테이너 상한 1GB(실측 RSS 7일 최대 229MB)와 node-exporter 48MB다. ai는 `memswap_limit`을 두지 않아 상한에 닿으면 최대 1GB까지 스왑을 쓴다(생략하면 스왑은 `mem_limit`만큼이다). AI 작업이 프로세스 메모리에만 있어(ai 레포 `app/jobs.py` 주석) OOM으로 재시작하면 진행 중인 작업이 사라지기 때문이다.
 
 ## 배포하기
 바뀐 서비스만 새로 빌드·배포하고, 나머지 서비스는 떠 있는 그대로 둔다. Smoke Test는 매번 전체 경로를 확인한다.
