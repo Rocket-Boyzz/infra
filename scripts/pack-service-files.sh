@@ -55,5 +55,6 @@ if [[ ${#files[@]} -eq 0 ]]; then
   exit 1
 fi
 
-tar -czf "$output" -C "$base_dir" "${files[@]}"
+# macOS tar는 확장 속성을 ._<파일명>으로 함께 넣는다. 서버에서 Grafana가 그 파일을 yaml로 읽다 멈추므로 끈다(리눅스 tar는 무시).
+COPYFILE_DISABLE=1 tar -czf "$output" -C "$base_dir" "${files[@]}"
 echo "묶음 $output: ${files[*]}"
