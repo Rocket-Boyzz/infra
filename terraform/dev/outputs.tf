@@ -1,10 +1,10 @@
 output "base_url" {
-  description = "dev 홈페이지 주소(site_domain). 화면과 API(/api/v1)를 함께 보낸다."
+  description = "dev 홈페이지 주소(site_domain). 화면과 API(/api/v1)를 함께 보낸다. attach_custom_domain=false여도 이 주소를 그대로 낸다(CloudFront에 연결되기 전에는 접속되지 않는다. 그때는 cloudfront_domain으로 접속한다)."
   value       = "https://${var.site_domain}"
 }
 
 output "api_base_url" {
-  description = "dev API 전용 주소(api_domain). /api/*와 /actuator/health만 응답한다."
+  description = "dev API 전용 주소(api_domain). /api/*와 /actuator/health만 응답한다. attach_custom_domain=false여도 이 주소를 그대로 낸다(연결되기 전에는 접속되지 않는다)."
   value       = "https://${var.api_domain}"
 }
 
@@ -46,6 +46,8 @@ output "dns_records" {
 
 # GitHub 저장소 Settings > Environments > dev 의 Variables에 그대로 넣는다.
 # DEV_BASE_URL은 OAuth 허용 콜백 주소·이미지 공개 주소·Smoke Test 주소에 쓰인다. 홈페이지 주소(site_domain)로 둔다.
+# attach_custom_domain=false인 동안에도 이 값은 site_domain 주소다. 아직 연결되지 않았으면 Smoke Test가 실패하므로
+# 그 기간에는 DEV_BASE_URL만 https://<cloudfront_domain>으로 직접 바꿔 쓴다(docs/account-migration.md 3-7).
 output "github_environment_variables" {
   description = "Environment dev 변수"
   value = {
