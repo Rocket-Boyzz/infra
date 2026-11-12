@@ -524,7 +524,7 @@ infra 변경(ROC-142)을 되돌려 머지하고 backend를 배포한다. `--remo
 | **서버 CPU 사용률 높음**(서버 자원) | 서버(backend·ai)별 CPU 사용률 90% 초과 | 10분 | warning | OK | Error 알림 |
 | **서버 사용 가능 메모리 부족**(서버 자원) | 서버별 `MemAvailable` 300MiB 미만(ADR-065 기준) | 5분 | critical | OK | Error 알림 |
 | **서버 디스크 사용률 높음**(서버 자원) | 서버별 루트(`/`) 디스크 사용률 85% 초과 | 5분 | warning | OK | Error 알림 |
-| **서버 스왑 사용량 높음**(서버 자원) | 서버별 스왑 사용량 200MiB 초과. 스왑이 없는 서버(backend)는 사용량이 0이라 알림이 없다 | 10분 | warning | OK | Error 알림 |
+| **서버 스왑 사용량 높음**(서버 자원) | 서버별 스왑 사용량 200MiB 초과. 두 서버 모두 스왑 2GB가 있다(user_data.sh). 스왑을 쓰지 않게 막은 컨테이너(backend·prometheus·grafana)는 상한에 닿으면 스왑 대신 OOM으로 재시작한다 | 10분 | warning | OK | Error 알림 |
 
 - **데이터 없음 OK의 이유:** 서버 자원 규칙은 node-exporter가 내려가 값이 사라지면 결과가 비는데, 그 경우는 `서비스 다운`(job node)이 알린다. AI 작업 규칙은 작업이 한 번도 없으면 `ai_jobs_total` 시계열이 아예 없어 정상이다. 작업이 없을 때 알림이 가면 안 되므로 OK로 둔다.
 - **평가 오류 Error의 이유:** Prometheus가 죽거나 쿼리가 틀려 평가를 못 하면 조용히 넘기지 않고 `DatasourceError` 알림을 보낸다(메시지에는 어느 규칙인지가 나온다). 서버가 통째로 죽은 경우는 아래 한계다.
