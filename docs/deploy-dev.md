@@ -284,7 +284,7 @@ infra 변경(ROC-204)을 되돌려(revert) 머지하고 backend를 배포한다.
 | 항목 | 내용 |
 |---|---|
 | 이미지 | Docker Hub 공식 `prom/prometheus`를 정확한 버전으로 고정(`backend.compose.yaml`) |
-| 자원 | 컨테이너 메모리 상한 256MB, 스왑 추가 사용 없음(`memswap_limit: 256m`), Go 메모리 목표 200MiB(`GOMEMLIMIT`). backend 컨테이너의 메모리 설정은 바꾸지 않았다(첫 배포 뒤 아래 명령으로 측정) |
+| 자원 | 컨테이너 메모리 상한 256MB, 스왑 추가 사용 없음(`memswap_limit: 256m`), Go 메모리 목표 200MiB(`GOMEMLIMIT`). 7일 실측 최대 116MiB(2026-11-12)라 그대로 둔다. backend 컨테이너 상한은 [메모리 예산](#메모리-예산) |
 | 수집 대상 | `backend` → `http://backend:8080/actuator/prometheus`(같은 compose 네트워크, nginx `edge`를 거치지 않음), `ai` → `http://ai.naeil-dev.internal:8000/metrics`, `node`(두 서버의 node-exporter, `instance` 라벨이 `backend`·`ai`), `prometheus`(자기 자신) |
 | 시계열 상한 | job마다 `sample_limit`(backend 20000, ai·prometheus 5000, node 2000). 고유값 라벨을 실수로 넣어 시계열이 폭증해도 메모리 상한을 지키려는 안전장치다. 넘으면 그 수집이 버려지고 `/targets`에 `sample limit exceeded`로 DOWN이 보인다 |
 | 대상 쪽 조건 | 서버에 떠 있는 이미지가 메트릭 경로를 낼 때만 UP이다. `backend`는 backend 레포 ROC-105 이후 이미지, `ai`는 ai 레포 ROC-81(2026-10-30 병합) 이후 이미지로 다시 배포돼야 한다. 그전 이미지는 `/actuator/prometheus`·`/metrics`가 없어 404로 DOWN이다(배포 실패 아님) |
@@ -318,7 +318,7 @@ SSM 포트 포워딩으로 내 PC의 `localhost:9090`을 서버의 `127.0.0.1:90
   ```bash
   curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:9090/-/ready   # 200
   docker compose -p naeil-dev-backend ps                                    # backend·edge·prometheus·grafana·node-exporter 모두 healthy
-  docker stats --no-stream                                                  # prometheus의 MEM USAGE가 256MiB 상한 안인지(grafana는 320MiB, node-exporter는 48MiB)
+  docker stats --no-stream                                                  # 컨테이너별 MEM USAGE가 상한 안인지(backend 960MiB, grafana 384MiB, prometheus 256MiB, node-exporter 48MiB)
   free -m                                                                   # 서버 전체 메모리·스왑(Swap used가 계속 늘면 메모리 부족)
   docker exec naeil-dev-backend-prometheus-1 du -sh /prometheus             # 보관 데이터 크기(2GB 상한)
   ```
@@ -398,7 +398,7 @@ infra 변경(ROC-142)을 되돌려 머지하고 두 서버를 배포한다. `--r
 | 항목 | 내용 |
 |---|---|
 | 이미지 | Docker Hub 공식 `grafana/grafana-oss`를 정확한 버전으로 고정(`backend.compose.yaml`). 디스크에 약 1.5GB를 쓴다(루트 디스크 30GB 안) |
-| 자원 | 메모리 상한 320MB, 스왑 없음(`memswap_limit`), Go 메모리 목표 256MiB. 로컬에서 대시보드 2개를 올리고 유휴로 약 160MiB를 썼다 |
+| 자원 | 메모리 상한 384MB, 스왑 없음(`memswap_limit`), Go 메모리 목표 320MiB(상한의 약 85%). 로컬 유휴 측정은 약 160MiB였으나 서버 실측(2026-11-12)에서 하루 사이 154MiB에서 274MiB로 늘어 이전 상한 320MB에 가까워져 384MB로 올렸다(ROC-144) |
 | 화면 | 서버 안 `127.0.0.1:3000`에만 연다. 서버 밖으로 열지 않는다 |
 | 로그인 | 사용자 `admin`, 비밀번호는 Secret `GRAFANA_ADMIN_PASSWORD`. 익명 접근·회원가입·조직 만들기는 꺼져 있다. 로그인에 5번 연속 실패하면 그 사용자는 몇 분 동안 잠긴다 |
 | 외부 호출 | 없다. 사용 통계·업데이트 확인·뉴스·Gravatar·외부 스냅샷·플러그인 자동 설치를 모두 껐다 |
@@ -480,7 +480,7 @@ aws ssm start-session --target <BACKEND_INSTANCE_ID> --region ap-northeast-2 \
 ### 알아 둘 점
 - 화면에서 비밀번호를 5번 연속 틀리면 그 사용자가 몇 분 동안 잠긴다(맞는 비밀번호도 막힌다).
 - 서버가 꺼지면 Grafana도 꺼지고, 켜면 다시 뜬다(`restart: unless-stopped`). 데이터는 Prometheus가 가진다.
-- 메모리가 상한(320MB)에 닿으면 스왑을 쓰지 않고 컨테이너가 OOM으로 멈추고 다시 뜬다. 그런 일이 보이면 상한을 올리기 전에 [메모리 예산](#메모리-예산)을 다시 본다.
+- 메모리가 상한(384MB)에 닿으면 스왑을 쓰지 않고 컨테이너가 OOM으로 멈추고 다시 뜬다. 그런 일이 보이면 상한을 올리기 전에 [메모리 예산](#메모리-예산)을 다시 본다.
 - 이미지는 Docker Hub에서 받는다(Prometheus와 같은 익명 pull 한도).
 - 알림(ROC-143)은 이 Grafana의 알림 기능으로 보낸다. 규칙·수신처·`SLACK_WEBHOOK_URL` Secret은 [알림](#알림-grafana--slack)에 있다. 그 Secret이 비면 Grafana가 기동하지 못한다.
 
@@ -574,7 +574,7 @@ infra 변경(ROC-142)을 되돌려 머지하고 backend를 배포한다. `--remo
 - AI 서버 401은 시계열이 새로 생긴 뒤 **첫 한 건**을 놓친다(Prometheus `increase`의 성질). 토큰이 틀리면 요청마다 401이라 곧 이어서 잡힌다.
 - 알림 상태는 Grafana 볼륨에 있다. 볼륨을 지우면(`docker compose down -v`, 처음부터 다시) 진행 중이던 알림 상태가 초기화된다.
 - Slack 전송이 실패하면(주소 폐기·Slack 장애) Grafana가 재시도하지만 결국 메시지가 가지 않을 수 있다. 그 사실은 Grafana 화면(Alerting > Contact points)과 Grafana 로그에만 남는다. 이때 Grafana 로그에는 Webhook 주소 전체가 찍히므로 로그를 붙여 넣거나 공유하지 않는다(노출됐다면 Slack에서 주소를 폐기하고 다시 발급한다).
-- 알림 기능을 켠 Grafana의 메모리는 아직 측정하지 않았다. 상한(320MB)은 그대로 두었고, 첫 배포 뒤 `docker stats`로 확인한다([메모리 예산](#메모리-예산)).
+- 알림 기능을 켠 Grafana의 메모리는 서버 실측(2026-11-12)에서 하루 사이 154MiB에서 274MiB로 늘었다. 상한은 320MB에서 384MB로 올렸고(ROC-144), 계속 늘어나는지 `docker stats`로 본다([메모리 예산](#메모리-예산)).
 - t3.small은 CPU 크레딧이 떨어지면 CPU가 눌려 CPU 알림이 길게 이어질 수 있다.
 
 ### 문제가 생겼을 때
@@ -591,22 +591,22 @@ infra 변경(ROC-142)을 되돌려 머지하고 backend를 배포한다. `--remo
 infra 변경(ROC-143)을 되돌려 머지하고 backend를 배포한다. 파일로 올린 규칙·수신처·정책·템플릿은 파일에서 지워도 Grafana 볼륨에 남으므로, 깨끗이 없애려면 `deleteRules`·`deleteContactPoints`로 지운 뒤 되돌리거나 Grafana 볼륨을 지운다(`docker volume rm naeil-dev-backend_grafana_data`, 위 [비밀번호 바꾸기](#비밀번호-바꾸기)의 "처음부터 다시"). Secret `SLACK_WEBHOOK_URL`은 되돌린 뒤에는 쓰이지 않는다(필수 키 검사도 함께 되돌려진다). 불필요해진 Webhook은 Slack에서 폐기한다.
 
 ## 메모리 예산
-backend 서버(t3.small, 메모리 1,909MB)에서 컨테이너별 상한과 실사용이다. 실사용은 공통 ADR-046의 2026-11-06 실측(서버 사용 781MB)과 로컬 측정을 합친 것으로, **Grafana·node-exporter를 올린 서버의 실측은 아직 없다**(첫 배포 뒤 `docker stats`·`free -m`으로 확인한다).
+backend 서버(t3.small, 메모리 1,909MB, 스왑 2GB)에서 컨테이너별 상한과 실사용이다. 상한은 2026-11-12 서버 실측(7일)으로 정했다(ROC-144). 이전에는 backend에 상한이 없어 JVM 힙 최대가 서버 전체의 75%(1,434MB)였고, 부하 뒤 프로세스가 832MB까지 커져 서버 사용 가능 메모리가 330MB(알림 기준 300MB 근처)로 떨어졌다.
 
-| 구성 | 메모리 상한 | 실사용 |
+| 구성 | 메모리 상한 | 실측(2026-11-12, 7일 최대) |
 |---|---|---|
-| backend | 없음(JVM `MaxRAMPercentage=75`) | 442MB(11-06 실측) |
-| prometheus | 256MB | 36.5MB(11-06 실측) |
-| grafana | 320MB | 약 160MB 예상(로컬 유휴 측정) |
-| node-exporter | 48MB | 10~20MB 예상(로컬 측정 약 10MB) |
-| edge(nginx) | 32MB | 기타에 포함 |
-| OS·Docker·SSM 에이전트 등 | - | 약 300MB(11-06 실측 781MB에서 backend·prometheus를 뺀 값) |
-| **합계** | 상한 합 656MB + backend | 예상 약 950MB(1,909MB의 약 50%) |
+| backend | 960MB(스왑 없음). JVM `MaxRAMPercentage=60`으로 힙 최대 약 576MB | 힙 사용 464MB(커밋 537MB), 비힙 186MB, 스레드 82개, 부하 뒤 프로세스 832MB(이전 설정) |
+| grafana | 384MB(스왑 없음) | 하루 사이 154MB에서 274MB로 증가 |
+| prometheus | 256MB(스왑 없음) | 116MB |
+| node-exporter | 48MB(스왑 없음) | 11MB |
+| edge(nginx) | 32MB | 4MB |
+| OS·Docker·SSM 에이전트 등 | - | 약 250MB |
+| **합계** | 상한 합 1,680MB + OS 약 250MB | 평소 사용 가능 메모리 400~700MB 예상(알림 기준 300MB) |
 
-- 상한이 있는 컨테이너(backend 제외)를 모두 상한까지 쓰면 656MB이고, OS 등 300MB를 더하면 backend에 남는 메모리는 약 950MB다. backend 실사용(442MB)의 두 배가 넘는다. 서버에는 스왑 2GB도 있지만 모니터링 컨테이너는 스왑을 쓰지 않게 해 두었다(backend가 쓰도록 남김).
-- backend는 상한이 없다. JVM 최대 힙이 메모리의 75%(약 1.4GB)라 이론상으로는 이 합계를 넘어설 수 있고, 지금까지 실측(442MB)에서는 여유가 있다. backend 메모리 설정은 이번에도 바꾸지 않았다.
-- 판단 기준(권장): 첫 배포 뒤 며칠 `free -m`의 `available`이 300MB 아래로 반복해서 내려가거나 `Swap used`가 계속 늘면, Grafana를 AI 서버로 옮기거나 인스턴스 크기를 키우는 것을 사용자가 결정한다(고정 비용이 늘면 먼저 확인한다).
-- AI 서버는 node-exporter 상한 48MB만 늘었다(ai 컨테이너 실측은 이 문서에 없다).
+- backend 상한 960MB의 산정: 힙 약 576MB(상한의 60%, 실측 최대 464MB보다 큼) + 힙 밖 약 190MB(비힙 최대 186MB) + 스레드 스택·JIT·GC 여유. `docker/backend.Dockerfile`이 `-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError`로 JVM을 띄우므로 힙이 모자라면 프로세스가 끝나고 `restart: unless-stopped`가 컨테이너를 다시 띄운다.
+- 모든 컨테이너가 동시에 상한까지 쓰면 1,680MB에 OS 250MB를 더해 서버 메모리(1,909MB)를 조금 넘는다. 상한은 폭주를 막는 안전선이고 평소 사용량은 훨씬 낮다. 모니터링 컨테이너와 backend는 스왑을 쓰지 않게 해(`memswap_limit`) 스왑으로 서버 전체가 느려지는 일을 막았다.
+- 판단 기준(권장): 새 상한 배포 뒤 며칠 `free -m`의 `available`이 300MB 아래로 반복해서 내려가거나 컨테이너 OOM 재시작이 보이면, 상한을 올리기 전에 Grafana를 AI 서버로 옮기거나 인스턴스 크기를 키우는 것을 사용자가 결정한다(고정 비용이 늘면 먼저 확인한다).
+- AI 서버(t3.small)는 ai 컨테이너 상한 1GB(실측 RSS 7일 최대 229MB)와 node-exporter 48MB다. ai는 `memswap_limit`을 두지 않아 상한에 닿으면 서버의 스왑을 쓴다. AI 작업 상태가 컨테이너 메모리에만 있어 OOM으로 재시작하면 진행 중인 작업이 사라지기 때문이다.
 
 ## 배포하기
 바뀐 서비스만 새로 빌드·배포하고, 나머지 서비스는 떠 있는 그대로 둔다. Smoke Test는 매번 전체 경로를 확인한다.
@@ -688,7 +688,7 @@ jobs:
 
 ## 아직 하지 않은 것
 - **알림 범위:** 서비스 다운·AI 작업 실패·서버 자원만 알린다(ROC-143). API 5xx·3초 지연 규칙은 만들지 않았다. backend 서버 자체가 죽으면(같은 서버의 Prometheus·Grafana도 죽음) 알림이 가지 않는다([한계](#한계)).
-- **모니터링 메모리 측정:** backend 컨테이너의 메모리 설정은 바꾸지 않았다. Grafana·node-exporter를 올린 뒤의 실측이 없으므로 첫 배포 뒤 `docker stats`·`free -m`으로 측정해 필요하면 조정한다([메모리 예산](#메모리-예산)).
+- **메모리 상한 재측정:** 2026-11-12 실측으로 backend 960MB·grafana 384MB·ai 1GB 상한을 정했다(ROC-144). 새 상한을 배포한 뒤 며칠 `docker stats`·`free -m`으로 다시 측정해, 사용 가능 메모리와 OOM 재시작이 기대한 범위인지 확인하고 필요하면 조정한다([메모리 예산](#메모리-예산)).
 - **앱 레포 자동 배포 연결:** 위 `request-dev-deploy.yml`과 `INFRA_DISPATCH_TOKEN`을 각 앱 레포에 아직 넣지 않았다. 그 전까지는 수동 실행으로 배포한다.
 - **AI만 배포할 때 backend → AI 확인:** backend 배포 때만 확인한다. AI만 배포하면 AI 컨테이너 헬스체크만 본다.
 - **CloudFront → backend 구간 HTTPS:** 브라우저 → CloudFront는 HTTPS(`naeil-market.kro.kr` 인증서, [3. 도메인 연결](#3-도메인-연결-내도메인한국))지만, CloudFront → backend EC2 구간은 HTTP다. 보안 그룹은 CloudFront 접두사 목록(다른 사람의 CloudFront 포함)만 허용하고, 우리 CloudFront에서 온 요청인지는 nginx가 비밀 헤더로 확인한다([CloudFront 원본 확인](#cloudfront-원본-확인-x-origin-verify)). 헤더도 이 구간에서는 암호화되지 않는다.
