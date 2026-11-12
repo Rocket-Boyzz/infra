@@ -104,7 +104,7 @@ terraform -chdir=terraform/dev apply -var attach_custom_domain=false
 
 | 누가 | 할 일 | 확인 |
 |---|---|---|
-| 사용자 | 새 창에서 검증 CNAME을 확인한다: `terraform -chdir=terraform/dev output -json dns_records \| ConvertFrom-Json` 대신 `terraform -chdir=terraform/dev output dns_records`의 `certificate_validation`(2개: `naeil-market.kro.kr`용, `api.naeil-market.kro.kr`용) | `input_name`·`value`가 보임 |
+| 사용자 | 새 창에서 검증 CNAME을 확인한다: `terraform -chdir=terraform/dev output dns_records`의 `certificate_validation`(2개: `naeil-market.kro.kr`용, `api.naeil-market.kro.kr`용) | `input_name`·`value`가 보임 |
 | 사용자 | 내도메인.한국 **DNS(별칭 CNAME)** 에 위 2개를 추가한다. 이름은 `input_name`, 값은 `value`. 옛 인증서의 검증 CNAME은 지우지 않는다(이름이 달라 같이 둘 수 있고, 옛 인증서가 갱신에 쓴다). 접속 주소 CNAME(루트, `api`)은 아직 건드리지 않는다 | `nslookup -type=CNAME <name>`에 값이 그대로 나옴 |
 | 사용자 | 인증서가 발급될 때까지 기다린다(보통 수 분~30분) | 아래 명령에서 `ISSUED` |
 
@@ -139,7 +139,7 @@ $f = "$env:TEMP\migration-put.json"
 "@ | Set-Content -Encoding ascii $f
 aws iam put-role-policy --role-name naeil-dev-backend --policy-name migration-put --policy-document "file://$($f -replace '\\','/')"
 
-# 2) 스크립트 업로드(옛 창은 옛 버킷, 새 창은 새 버킷. 새 창은 $newVars가 있어야 한다: 3-6에서 만든다. 먼저 아래처럼 만들어 둔다)
+# 2) 스크립트 업로드(옛 창은 옛 버킷, 새 창은 새 버킷)
 aws s3 cp scripts/migrate-db.sh "s3://$($oldVars.DEPLOY_BUCKET)/dev/backend/migration/migrate-db.sh"
 aws s3 cp scripts/migrate-ai-budget.sh "s3://$($oldVars.DEPLOY_BUCKET)/dev/ai/migration/migrate-ai-budget.sh"
 # 새 창:
