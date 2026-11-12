@@ -38,6 +38,8 @@ backend 서버에서 Prometheus가 backend·AI 메트릭과 두 서버의 자원
 
 주소: 홈페이지 `https://naeil-market.kro.kr`(화면·API), API 전용 `https://api.naeil-market.kro.kr`(`/api/*`, `/actuator/health`만). 도메인 연결을 마친 뒤부터 쓸 수 있다. 도메인은 내도메인.한국에서 관리한다. 연결 방법은 [도메인 연결](docs/deploy-dev.md#3-도메인-연결-내도메인한국).
 
+dev 환경을 다른 AWS 계정으로 옮길 때는 [docs/account-migration.md](docs/account-migration.md)(ROC-145)를 순서대로 따른다.
+
 | 폴더 | 내용 |
 |---|---|
 | `terraform/dev/` | AWS dev 환경 |

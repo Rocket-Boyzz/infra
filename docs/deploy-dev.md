@@ -34,6 +34,8 @@ CloudFront가 backend 원본 요청에 비밀 헤더 `X-Origin-Verify`를 붙이
 | 환경변수 목록 | 서버별 키 목록(값 없음). AI 서버에는 DB 키를 넘기지 않음 | `env/dev.backend.env.example`, `env/dev.ai.env.example` |
 | 워크플로 | 배포할 서비스 결정 → 빌드 → ECR → AI 배포 → backend 배포 → 프론트 배포 → Smoke Test | `.github/workflows/deploy-dev.yml`, `scripts/plan-deploy.sh` |
 
+다른 AWS 계정으로 옮기는 절차(새 계정 생성·데이터 복사·도메인 전환·되돌리기)는 [account-migration.md](account-migration.md)에 있다(ROC-145).
+
 ## 처음 한 번 설정
 
 ### 1. AWS 리소스 만들기
