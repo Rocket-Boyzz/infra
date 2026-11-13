@@ -785,6 +785,596 @@
     },
     {
       "type": "row",
+      "title": "API 호출 수",
+      "collapsed": false,
+      "id": 36,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 11
+      }
+    },
+    {
+      "type": "stat",
+      "title": "backend API 호출 수 (선택 기간)",
+      "description": "화면 오른쪽 위에서 고른 기간 동안 backend API(/api/*)가 받은 요청 수(수집 요청 제외). 값은 Prometheus가 계산한 추정치라 1~2건 다를 수 있고, 보관 기간이 15일이라 그 이전은 나오지 않는다.",
+      "id": 37,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 0,
+        "y": 12
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0,
+          "noValue": "요청 없음"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "round(sum(increase(http_server_requests_seconds_count{job=\"backend\",uri=~\"/api/.*\"}[$__range])))",
+          "legendFormat": "backend API",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "AI 서버 호출 수 (선택 기간)",
+      "description": "선택한 기간 동안 AI 서버(/ai/*)가 받은 요청 수. 값은 Prometheus가 계산한 추정치라 1~2건 다를 수 있고, 보관 기간이 15일이라 그 이전은 나오지 않는다.",
+      "id": 38,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 8,
+        "y": 12
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0,
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "auto"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "round(sum(increase(http_requests_total{job=\"ai\",path=~\"/ai/.*\"}[$__range])) or vector(0))",
+          "legendFormat": "AI 서버",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "type": "stat",
+      "title": "페이지 열기 (선택 기간)",
+      "description": "사이트를 열거나 새로고침할 때마다 1. 사람 수가 아니라 열어 본 횟수다. 프론트가 페이지를 열 때마다 POST /api/v1/auth/refresh를 부르는 것을 센다. 200은 로그인 상태로 연 것, 401은 로그인하지 않고 연 것(접속 추정)이다. 값은 Prometheus가 계산한 추정치라 1~2건 다를 수 있고, 보관 기간이 15일이라 그 이전은 나오지 않는다.",
+      "id": 39,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 5,
+        "w": 8,
+        "x": 16,
+        "y": 12
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "blue",
+                "value": null
+              }
+            ]
+          },
+          "mappings": [],
+          "decimals": 0,
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "textMode": "value_and_name"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "round(sum(increase(http_server_requests_seconds_count{job=\"backend\",uri=\"/api/v1/auth/refresh\",status=\"200\"}[$__range])) or vector(0))",
+          "legendFormat": "로그인 상태",
+          "refId": "A",
+          "instant": true,
+          "range": false
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "round(sum(increase(http_server_requests_seconds_count{job=\"backend\",uri=\"/api/v1/auth/refresh\",status=\"401\"}[$__range])) or vector(0))",
+          "legendFormat": "비로그인",
+          "refId": "B",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "title": "API별 호출 수 (선택 기간)",
+      "description": "선택한 기간 동안 backend API를 메서드·경로별로 센 요청 수. 경로는 {id} 같은 템플릿 이름이다. 0건인 API는 보이지 않는다. 값은 Prometheus가 계산한 추정치라 1~2건 다를 수 있고, 보관 기간이 15일이라 그 이전은 나오지 않는다.",
+      "id": 40,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 0,
+        "y": 17
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "없음",
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "호출 수",
+            "desc": true
+          }
+        ],
+        "cellHeight": "sm"
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "method": 0,
+              "uri": 1,
+              "Value": 2
+            },
+            "renameByName": {
+              "method": "메서드",
+              "uri": "API",
+              "Value": "호출 수"
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "round(sum by (method, uri)(increase(http_server_requests_seconds_count{job=\"backend\",uri=~\"/api/.*\"}[$__range]))) > 0",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "type": "table",
+      "title": "AI 서버 경로별 호출 수 (선택 기간)",
+      "description": "선택한 기간 동안 AI 서버를 메서드·경로별로 센 요청 수. 0건인 경로는 보이지 않는다. 값은 Prometheus가 계산한 추정치라 1~2건 다를 수 있고, 보관 기간이 15일이라 그 이전은 나오지 않는다.",
+      "id": 41,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 9,
+        "w": 12,
+        "x": 12,
+        "y": 17
+      },
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "없음",
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "호출 수",
+            "desc": true
+          }
+        ],
+        "cellHeight": "sm"
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "method": 0,
+              "path": 1,
+              "Value": 2
+            },
+            "renameByName": {
+              "method": "메서드",
+              "path": "경로",
+              "Value": "호출 수"
+            }
+          }
+        }
+      ],
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "round(sum by (method, path)(increase(http_requests_total{job=\"ai\",path=~\"/ai/.*\"}[$__range]))) > 0",
+          "legendFormat": "__auto",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "시간대별 호출 수",
+      "description": "1시간 단위로 센 요청 수(막대는 그 시각까지의 1시간). 선택한 기간 안에서 몇 시에 많이 불렸는지 본다. 값은 Prometheus가 계산한 추정치라 1~2건 다를 수 있고, 보관 기간이 15일이라 그 이전은 나오지 않는다.",
+      "id": 42,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "interval": "1h",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 26
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 70,
+            "barAlignment": -1,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "axisSoftMin": 0
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(http_server_requests_seconds_count{job=\"backend\",uri=~\"/api/.*\"}[1h]))",
+          "legendFormat": "backend",
+          "refId": "A",
+          "range": true,
+          "interval": "1h"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum(increase(http_requests_total{job=\"ai\",path=~\"/ai/.*\"}[1h]))",
+          "legendFormat": "AI 서버",
+          "refId": "B",
+          "range": true,
+          "interval": "1h"
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "title": "시간대별 페이지 열기",
+      "description": "1시간 단위로 센 페이지 열기 수(막대는 그 시각까지의 1시간, 로그인 상태와 비로그인을 쌓음). 사람 수가 아니라 열어 본 횟수다. 값은 Prometheus가 계산한 추정치라 1~2건 다를 수 있고, 보관 기간이 15일이라 그 이전은 나오지 않는다.",
+      "id": 43,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "interval": "1h",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 26
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "custom": {
+            "drawStyle": "bars",
+            "lineWidth": 1,
+            "fillOpacity": 70,
+            "barAlignment": -1,
+            "showPoints": "never",
+            "spanNulls": false,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "axisSoftMin": 0
+          },
+          "color": {
+            "mode": "palette-classic"
+          },
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "200"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "로그인 상태"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "green"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "401"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "비로그인"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (status)(increase(http_server_requests_seconds_count{job=\"backend\",uri=\"/api/v1/auth/refresh\",status=~\"200|401\"}[1h]))",
+          "legendFormat": "{{status}}",
+          "refId": "A",
+          "range": true,
+          "interval": "1h"
+        }
+      ]
+    },
+    {
+      "type": "row",
       "title": "backend API",
       "collapsed": false,
       "id": 13,
@@ -793,7 +1383,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 11
+        "y": 34
       }
     },
     {
@@ -809,7 +1399,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 12
+        "y": 35
       },
       "fieldConfig": {
         "defaults": {
@@ -881,7 +1471,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 12
+        "y": 35
       },
       "fieldConfig": {
         "defaults": {
@@ -953,7 +1543,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 20
+        "y": 43
       },
       "fieldConfig": {
         "defaults": {
@@ -1037,7 +1627,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 20
+        "y": 43
       },
       "fieldConfig": {
         "defaults": {
@@ -1111,7 +1701,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 20
+        "y": 43
       },
       "fieldConfig": {
         "defaults": {
@@ -1183,7 +1773,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 28
+        "y": 51
       },
       "fieldConfig": {
         "defaults": {
@@ -1255,7 +1845,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 28
+        "y": 51
       },
       "fieldConfig": {
         "defaults": {
@@ -1327,7 +1917,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 36
+        "y": 59
       },
       "fieldConfig": {
         "defaults": {
@@ -1419,7 +2009,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 44
+        "y": 67
       }
     },
     {
@@ -1435,7 +2025,7 @@
         "h": 8,
         "w": 24,
         "x": 0,
-        "y": 45
+        "y": 68
       },
       "fieldConfig": {
         "defaults": {
@@ -1559,7 +2149,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 53
+        "y": 76
       }
     },
     {
@@ -1575,7 +2165,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 54
+        "y": 77
       },
       "fieldConfig": {
         "defaults": {
@@ -1658,7 +2248,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 54
+        "y": 77
       },
       "fieldConfig": {
         "defaults": {
@@ -1763,7 +2353,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 54
+        "y": 77
       },
       "fieldConfig": {
         "defaults": {
@@ -1844,7 +2434,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 62
+        "y": 85
       }
     },
     {
@@ -1860,7 +2450,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 63
+        "y": 86
       },
       "fieldConfig": {
         "defaults": {
@@ -1932,7 +2522,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 63
+        "y": 86
       },
       "fieldConfig": {
         "defaults": {
@@ -2005,7 +2595,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 71
+        "y": 94
       },
       "fieldConfig": {
         "defaults": {
@@ -2077,7 +2667,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 71
+        "y": 94
       },
       "fieldConfig": {
         "defaults": {
@@ -2149,7 +2739,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 79
+        "y": 102
       },
       "fieldConfig": {
         "defaults": {
@@ -2222,7 +2812,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 79
+        "y": 102
       },
       "fieldConfig": {
         "defaults": {
@@ -2294,7 +2884,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 87
+        "y": 110
       },
       "fieldConfig": {
         "defaults": {
