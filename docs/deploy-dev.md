@@ -226,9 +226,9 @@ terraform output -raw db_password | gh secret set DB_PASSWORD --env dev -R Rocke
    ```bash
    terraform output -raw origin_verify_secret | gh secret set ORIGIN_VERIFY_SECRET --env dev -R Rocket-Boyzz/infra
    ```
-3. **backend 배포.** Actions > **Deploy dev** > Run workflow > `backend`(infra develop에 이 변경이 머지되면 자동으로도 돈다). nginx가 적용된다.
+3. **backend 배포.** Actions > **Deploy dev** > Run workflow > `backend`(infra main에 이 변경이 병합되면 자동으로도 돈다). nginx가 적용된다.
 
-순서가 바뀌면 안 된다. 3을 1보다 먼저 하면 CloudFront가 헤더를 보내지 않아 **모든 API가 403**이 된다. 3을 2보다 먼저 하면 `.env`를 만드는 단계에서 멈춰 배포가 실패하고, 서버는 이전 상태 그대로다. 이 변경이 infra develop에 머지되면 배포가 자동으로 돌므로, 머지 전에 1~2를 끝낸다.
+순서가 바뀌면 안 된다. 3을 1보다 먼저 하면 CloudFront가 헤더를 보내지 않아 **모든 API가 403**이 된다. 3을 2보다 먼저 하면 `.env`를 만드는 단계에서 멈춰 배포가 실패하고, 서버는 이전 상태 그대로다. 이 변경이 infra main에 병합되면(develop → main 병합 PR) 배포가 자동으로 돌므로, 병합 전에 1~2를 끝낸다.
 
 ### 확인
 - 배포 로그: `deploy-backend` 작업의 `== backend 8080 원본 헤더 확인` 단계가 `헤더 없음 → 403 확인`, `ORIGIN_VERIFY_SECRET → 200 확인`(교체 중에는 `ORIGIN_VERIFY_SECRET_NEXT → 200 확인`도)을 출력한다. 하나라도 어긋나면 배포가 실패한다. 값은 서버 `.env`에서 읽어 임시 파일로 넘기며 로그에 남지 않는다.
@@ -334,7 +334,7 @@ SSM 포트 포워딩으로 내 PC의 `localhost:9090`을 서버의 `127.0.0.1:90
    docker run --rm -v "$PWD/deploy/dev/prometheus.yml:/etc/prometheus/prometheus.yml:ro" --entrypoint promtool prom/prometheus:v3.15.1 check config /etc/prometheus/prometheus.yml
    ```
    Windows Git Bash에서는 `MSYS_NO_PATHCONV=1`을 앞에 붙이고 `$PWD` 대신 `$(pwd -W)`를 쓴다.
-3. infra develop에 머지되면 `Deploy dev`가 자동으로 돌고(`deploy/dev/**` 변경), 다음 backend 배포 때 반영된다. 바로 반영하려면 Actions > **Deploy dev** > Run workflow > `backend`.
+3. infra main에 병합되면(develop → main 병합 PR) `Deploy dev`가 자동으로 돌고(`deploy/dev/**` 변경), 다음 backend 배포 때 반영된다. 바로 반영하려면 Actions > **Deploy dev** > Run workflow > `backend`.
    - 배포는 마지막으로 성공 적용한 설정의 sha256(서버의 `/opt/naeil-dev/backend/prometheus.applied.sha256`)과 새 설정을 비교한다. 다르면 Prometheus 컨테이너를 새로 만들어 새 설정을 읽게 한다(파일 내용만 바뀐 배포에서 compose가 컨테이너를 다시 만드는지는 보장되지 않는다). 파일 하나를 마운트하므로 배포가 `config/`를 새 폴더로 바꿔도 실행 중인 컨테이너는 만들 때의 파일(내용이 같음)을 계속 읽고, 다시 시작될 때 새 파일을 붙인다. 설정이 같아도 컨테이너가 없거나 `running`·`healthy`가 아니면 다시 만든다. 설정이 같고 건강하면 다시 만들지 않는다.
    - 수집 데이터는 볼륨에 있어 남고, 다시 만드는 몇 초 동안 수집이 한두 번 비는 것은 정상이다.
    - 설정이 잘못되면 컨테이너가 건강해지지 않아 배포가 실패한다(backend·edge와 원본 헤더 확인은 이미 끝난 뒤다). 실패한 설정은 "적용됨"으로 기록되지 않으므로, 고친 설정으로 다시 배포하면 복구된다.
@@ -384,7 +384,7 @@ infra 변경(ROC-141)을 되돌려(revert) 머지하고 backend를 배포한다.
    terraform apply
    ```
    apply 전에 배포가 먼저 돌면 `node`의 `ai` 대상이 timeout으로 `down`일 뿐 배포는 실패하지 않는다. apply 뒤 몇 분 안에 `up`이 된다.
-2. infra 변경을 develop에 병합하고 `Deploy dev`를 `all`로 실행한다(AI → backend 순서로 배포된다).
+2. infra 변경을 develop에 병합한 뒤 main으로 병합하고(자동 배포는 main 병합 때 돈다) `Deploy dev`를 `all`로 실행한다(AI → backend 순서로 배포된다).
 3. `/targets`에서 `node`의 `backend`·`ai`가 `UP`인지 본다([Prometheus 보는 방법](#보는-방법)).
 
 ### 알아 둘 점
@@ -418,7 +418,7 @@ infra 변경(ROC-142)을 되돌려 머지하고 두 서버를 배포한다. `--r
    ```
    값은 비밀번호 관리자에 따로 적어 둔다(Secret은 다시 읽을 수 없다).
 2. [서버 자원 수집의 적용 순서](#적용-순서) 1번(`terraform apply`)을 한다.
-3. infra 변경을 develop에 병합한다. Secret을 등록하기 전에 병합하면 develop push로 `Deploy dev`가 자동으로 돌고, `deploy-ai`는 성공하지만 `deploy-backend`가 `오류: 필수 키가 비어 있습니다: GRAFANA_ADMIN_PASSWORD`로 멈춘다(서버는 바뀌지 않는다). Secret을 등록한 뒤 다시 실행하면 된다.
+3. infra 변경을 develop에 병합하고, Secret을 등록한 뒤 main으로 병합한다. Secret을 등록하기 전에 main에 병합하면 main push로 `Deploy dev`가 자동으로 돌고, `deploy-ai`는 성공하지만 `deploy-backend`가 `오류: 필수 키가 비어 있습니다: GRAFANA_ADMIN_PASSWORD`로 멈춘다(서버는 바뀌지 않는다). Secret을 등록한 뒤 다시 실행하면 된다.
 4. 배포 로그에서 `== backend grafana`와 `Grafana /api/health → 200 확인`을 본다. `경고: Grafana 프로비저닝 오류 로그가 있습니다`가 나오면 아래 문제 해결을 본다.
 
 ### 보는 방법
@@ -466,7 +466,7 @@ aws ssm start-session --target <BACKEND_INSTANCE_ID> --region ap-northeast-2 \
    # http://localhost:3000 (admin / localtestpassword). 끝나면 지운다.
    (cd "$T" && docker compose -p grafana-check down -v)
    ```
-4. infra develop에 병합되면 `Deploy dev`가 자동으로 돌고(`deploy/dev/**` 변경) 다음 backend 배포 때 반영된다. 바로 반영하려면 Actions > **Deploy dev** > Run workflow > `backend`.
+4. infra main에 병합되면(develop → main 병합 PR) `Deploy dev`가 자동으로 돌고(`deploy/dev/**` 변경) 다음 backend 배포 때 반영된다. 바로 반영하려면 Actions > **Deploy dev** > Run workflow > `backend`.
    - Grafana는 backend를 배포할 때마다 **항상 다시 만든다**(몇 초 동안 화면이 끊긴다. 사용자·설정은 볼륨에 남는다). 배포가 `config/`를 매번 새 폴더로 바꾸고 옛 폴더를 지우는데, Grafana는 폴더 전체를 마운트하므로 다시 만들지 않으면 실행 중인 컨테이너가 지워진 옛 폴더를 보게 되기 때문이다. Prometheus처럼 설정 해시를 비교하지 않는다.
    - 설정이 잘못되면 컨테이너가 건강해지지 않거나 `/api/health`가 200이 아니어서 배포가 실패한다(backend·edge와 원본 헤더 확인은 이미 끝난 뒤다). 대시보드 JSON 오류는 Grafana가 뜬 채로 그 대시보드만 빠질 수 있어, 배포 로그의 `경고: Grafana 프로비저닝 오류 로그가 있습니다` 줄을 본다.
 
@@ -547,7 +547,7 @@ infra 변경(ROC-142)을 되돌려 머지하고 backend를 배포한다. `--remo
    gh secret set SLACK_WEBHOOK_URL --env dev -R Rocket-Boyzz/infra
    ```
    주소 형식이 `https://hooks.slack.com/services/` + 영문자·숫자·`/ _ -`가 아니면 배포가 `Write .env` 단계에서 거절한다.
-3. infra 변경을 develop에 병합한다. **Secret을 등록하기 전에 병합하면** develop push로 `Deploy dev`가 돌고 `deploy-backend`가 `오류: 필수 키가 비어 있습니다: SLACK_WEBHOOK_URL`로 멈춘다(서버는 바뀌지 않는다). Secret을 등록한 뒤 다시 실행하면 된다.
+3. infra 변경을 develop에 병합하고, Secret을 등록한 뒤 main으로 병합한다. **Secret을 등록하기 전에 main에 병합하면** main push로 `Deploy dev`가 돌고 `deploy-backend`가 `오류: 필수 키가 비어 있습니다: SLACK_WEBHOOK_URL`로 멈춘다(서버는 바뀌지 않는다). Secret을 등록한 뒤 다시 실행하면 된다.
 4. 배포 로그의 `Grafana /api/health → 200 확인`을 본 뒤, 아래 테스트를 한다.
 
 ### 테스트
@@ -573,7 +573,7 @@ infra 변경(ROC-142)을 되돌려 머지하고 backend를 배포한다. `--remo
 - **backend 서버가 죽으면 알림이 없다.** Prometheus·Grafana가 같은 서버에서 돌아서, 서버가 통째로 꺼지거나 EC2가 죽으면 알림을 보낼 쪽도 함께 죽는다. 서버를 일부러 꺼 둔 동안(비용 절감을 위해 EC2를 중지)에도 마찬가지다. 서버 밖에서 지켜 보려면 별도 구성(AWS CloudWatch 알람 등)이 필요하고 이번 범위가 아니다.
 - **AI 서버만 꺼 두면 `서비스 다운` 알림이 간다**(job ai와 node, 2분 뒤). 일부러 껐다면 위 silence를 쓴다. AI 서버 배포에서 이미지를 받느라 AI가 2분 넘게 내려가 있어도 알림이 올 수 있다.
 - API 5xx·3초 지연 규칙은 이번에 만들지 않았다. 대시보드로만 본다.
-- 서버에 떠 있는 backend·ai 이미지가 메트릭 경로가 생기기 전 버전(backend ROC-105, ai ROC-81 이전)이면 수집이 404로 DOWN이 되어 `서비스 다운` 알림이 간다. 지금 develop 이미지는 둘 다 메트릭 경로가 있다.
+- 서버에 떠 있는 backend·ai 이미지가 메트릭 경로가 생기기 전 버전(backend ROC-105, ai ROC-81 이전)이면 수집이 404로 DOWN이 되어 `서비스 다운` 알림이 간다. develop을 병합한 main 이미지는 둘 다 메트릭 경로가 있다.
 - AI 서버 401은 시계열이 새로 생긴 뒤 **첫 한 건**을 놓친다(Prometheus `increase`의 성질). 토큰이 틀리면 요청마다 401이라 곧 이어서 잡힌다.
 - 알림 상태는 Grafana 볼륨에 있다. 볼륨을 지우면(`docker compose down -v`, 처음부터 다시) 진행 중이던 알림 상태가 초기화된다.
 - Slack 전송이 실패하면(주소 폐기·Slack 장애) Grafana가 재시도하지만 결국 메시지가 가지 않을 수 있다. 그 사실은 Grafana 화면(Alerting > Contact points)과 Grafana 로그에만 남는다. 이때 Grafana 로그에는 Webhook 주소 전체가 찍히므로 로그를 붙여 넣거나 공유하지 않는다(노출됐다면 Slack에서 주소를 폐기하고 다시 발급한다).
@@ -617,10 +617,11 @@ backend 서버(t3.small, 메모리 1,909MB, 스왑 2GB)에서 컨테이너별 �
 
 | 실행 이벤트 | 배포하는 서비스 |
 |---|---|
-| **앱 레포 develop push** (아래 워크플로를 각 앱 레포에 넣은 뒤) | push된 레포의 서비스. ref는 push된 커밋 |
-| **수동:** Actions > **Deploy dev** > Run workflow | 고른 서비스(`all`·`backend`·`ai`·`frontend`). ref는 입력값(기본 `develop`) |
-| **infra develop push:** `docker/`, `deploy/dev/`, `env/dev.*.env.example`, 배포 스크립트, 워크플로가 바뀔 때 | 전부(`develop`) |
+| **앱 레포 main push** (아래 워크플로를 각 앱 레포에 넣은 뒤) | push된 레포의 서비스. ref는 push된 `main` 커밋 |
+| **수동:** Actions > **Deploy dev** > Run workflow | 고른 서비스(`all`·`backend`·`ai`·`frontend`). ref는 입력값(기본 `main`). 다른 브랜치·태그·커밋도 입력해서 고를 수 있다 |
+| **infra main push:** `docker/`, `deploy/dev/`, `env/dev.*.env.example`, 배포 스크립트, 워크플로가 바뀔 때 | 전부(앱 코드는 각 앱 레포 `main`) |
 
+- 기능 브랜치를 `develop`에 병합하는 것만으로는 배포되지 않는다. `develop`을 `main`으로 병합할 때 배포된다([브랜치와 배포](#브랜치와-배포)).
 - 처음 배포는 수동 실행 `all`로 한다. 서비스 하나만 배포해도 Smoke Test가 나머지 서비스까지 확인하기 때문이다.
 - 같은 서비스의 배포는 들어온 순서대로 하나씩 한다. 배포 중에 같은 레포에 push가 여러 번 들어오면 마지막 커밋만 배포한다. 다른 서비스의 배포는 서로 막지 않는다.
 - 배포 중에는 그 서버의 컨테이너를 바꾸는 동안(backend는 최대 1~2분) 요청이 실패할 수 있다.
@@ -629,10 +630,33 @@ backend 서버(t3.small, 메모리 1,909MB, 스왑 2GB)에서 컨테이너별 �
 직접 dispatch를 보내려면(ref가 있는 서비스만 배포한다):
 
 ```bash
-gh api repos/Rocket-Boyzz/infra/dispatches -f event_type=deploy-dev -f "client_payload[backend_ref]=develop"
+gh api repos/Rocket-Boyzz/infra/dispatches -f event_type=deploy-dev -f "client_payload[backend_ref]=main"
 ```
 
-### 앱 레포 develop push 때 자동 배포 연결
+### 브랜치와 배포
+배포 기준은 각 레포의 `main`이다(팀 Git 규칙: `main`이 배포 기준, `develop`이 개발 통합).
+
+```
+기능 브랜치(type/ROC-키) ─ PR ─> develop   (배포되지 않음)
+develop ─ 병합 PR ─> main                  (앱 레포는 request-dev-deploy가 dispatch를 보내 배포, infra는 main push 트리거로 배포)
+```
+
+- **infra 기본 브랜치는 `main`이다.** `repository_dispatch`는 항상 기본 브랜치의 워크플로·스크립트·compose로 돈다. 수동 실행(`workflow_dispatch`)도 **Use workflow from**을 바꾸지 않으면 기본 브랜치로 돈다. 기본 브랜치가 아직 `develop`이면 dispatch가 `develop`의 워크플로로 돌고, 그 워크플로의 `plan-deploy.sh`·compose도 `develop` 것이다. 기본 브랜치는 사용자가 GitHub 저장소 설정(Settings > General > Default branch)에서 바꾼다.
+- **새 작업 PR의 base는 `develop`으로 지정한다.** 기본 브랜치가 `main`이면 PR 기본 base도 `main`이 되므로 `gh pr create --base develop`을 쓴다(웹에서는 base 드롭다운에서 고른다).
+- **핫픽스는 `main`에 직접 올릴지, `develop`을 거칠지 팀이 정하지 않았다(미정).** 정해지기 전에는 임의로 `main`에 직접 push하지 않는다.
+- 수동 실행의 ref 기본값은 `main`이다. 병합 전의 `develop`이나 기능 브랜치를 배포해 보려면 ref에 그 이름을 입력한다.
+
+### develop → main 전환 순서 (ROC-145)
+배포 기준을 `develop`에서 `main`으로 바꿀 때의 순서다. 순서가 어긋나면 `main`에 아직 없는 코드를 배포하거나, 옛 `develop` 워크플로가 도는 동안 배포가 섞인다.
+
+1. `DEV_DEPLOY_ENABLED`를 끈다(Variables에서 `'true'`가 아닌 값으로). 사용자가 한다.
+2. 앱 레포 3곳(backend·ai·frontend)의 `request-dev-deploy.yml` 트리거를 `branches: [main]`으로 바꾸는 PR을 `develop`에 병합한다. 앱 레포 담당자가 한다.
+3. 5개 레포(backend·ai·frontend·infra·qa)에서 `develop` → `main` 병합 PR을 올리고 병합한다. 병합은 레포 담당자가 한다. 앱 레포 `main`에 병합되면 2번에서 바꾼 트리거가 dispatch를 보내지만, 1번에서 껐으므로 배포는 건너뛴다.
+4. infra 기본 브랜치를 `main`으로 바꾼다. 사용자가 한다.
+5. `DEV_DEPLOY_ENABLED`를 켠다. 사용자가 한다.
+6. Actions > **Deploy dev** > Run workflow로 `all`을 ref 기본값(`main`) 그대로 실행하고, 로그의 `배포: backend (main)` 같은 줄과 Smoke Test 통과를 확인한다.
+
+### 앱 레포 main push 때 자동 배포 연결
 각 앱 레포(backend·ai·frontend)에 아래 파일을 넣는다. 앱 레포 작업이라 각 레포 담당자가 넣는다.
 
 1. infra 저장소에 dispatch를 보낼 토큰을 만든다.
@@ -644,11 +668,11 @@ gh api repos/Rocket-Boyzz/infra/dispatches -f event_type=deploy-dev -f "client_p
 ```yaml
 name: Request dev deploy
 
-# develop에 push되면 infra 저장소의 Deploy dev 워크플로에 이 레포의 배포를 요청한다.
+# main에 push되면(develop → main 병합 포함) infra 저장소의 Deploy dev 워크플로에 이 레포의 배포를 요청한다(push된 main 커밋을 배포).
 # 실제 빌드·배포·확인은 infra에서 한다: https://github.com/Rocket-Boyzz/infra/actions/workflows/deploy-dev.yml
 on:
   push:
-    branches: [develop]
+    branches: [main]
     paths-ignore:
       - docs/**
       - '**/*.md'
@@ -694,6 +718,7 @@ jobs:
 - **알림 범위:** 서비스 다운·AI 작업 실패·서버 자원만 알린다(ROC-143). API 5xx·3초 지연 규칙은 만들지 않았다. backend 서버 자체가 죽으면(같은 서버의 Prometheus·Grafana도 죽음) 알림이 가지 않는다([한계](#한계)).
 - **메모리 상한 재측정:** 2026-11-12 실측으로 backend 960MB·grafana 384MB·ai 1GB 상한을 정했다(ROC-144). 새 상한을 배포한 뒤 며칠 `docker stats`·`free -m`으로 다시 측정해, 사용 가능 메모리와 OOM 재시작이 기대한 범위인지 확인하고 필요하면 조정한다([메모리 예산](#메모리-예산)).
 - **앱 레포 자동 배포 연결:** 위 `request-dev-deploy.yml`과 `INFRA_DISPATCH_TOKEN`을 각 앱 레포에 아직 넣지 않았다. 그 전까지는 수동 실행으로 배포한다.
+- **develop → main 전환(ROC-145):** 위 [전환 순서](#develop--main-전환-순서-roc-145)를 아직 하지 않았다. 전환 전에는 infra 기본 브랜치가 `develop`이라 dispatch가 `develop` 워크플로로 돈다. 핫픽스 절차는 팀이 정하지 않았다.
 - **AI만 배포할 때 backend → AI 확인:** backend 배포 때만 확인한다. AI만 배포하면 AI 컨테이너 헬스체크만 본다.
 - **CloudFront → backend 구간 HTTPS:** 브라우저 → CloudFront는 HTTPS(`naeil-market.kro.kr` 인증서, [3. 도메인 연결](#3-도메인-연결-내도메인한국))지만, CloudFront → backend EC2 구간은 HTTP다. 보안 그룹은 CloudFront 접두사 목록(다른 사람의 CloudFront 포함)만 허용하고, 우리 CloudFront에서 온 요청인지는 nginx가 비밀 헤더로 확인한다([CloudFront 원본 확인](#cloudfront-원본-확인-x-origin-verify)). 헤더도 이 구간에서는 암호화되지 않는다.
 - **CloudFront를 거쳐 오는 남용 제한:** 요청 수 제한은 정하지 않았다(ADR-054 범위 밖).
