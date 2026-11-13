@@ -58,6 +58,12 @@ services:
       NAVER_SEARCHAD_CUSTOMER_ID: ${NAVER_SEARCHAD_CUSTOMER_ID:-}
       NAVER_SEARCHAD_API_KEY: ${NAVER_SEARCHAD_API_KEY:-}
       NAVER_SEARCHAD_SECRET_KEY: ${NAVER_SEARCHAD_SECRET_KEY:-}
+      # actuator 노출 목록(ROC-326, 공통 ADR-046). backend 이미지는 기본이 health,info라 prometheus를 넣어야 Prometheus가
+      # /actuator/prometheus를 읽는다(없으면 404로 수집 대상 DOWN). .env 키가 아니라 고정값이다. ${ACTUATOR_EXPOSURE:-}처럼
+      # 빈 값이 될 수 있게 쓰지 않는다(빈 문자열이면 노출 목록이 비어 healthcheck의 /actuator/health까지 404가 된다).
+      # 외부 노출은 아니다: CloudFront 경로 제한과 edge(nginx)가 /actuator/prometheus를 밖에서 404로 막고(공통 ADR-054),
+      # compose 네트워크 안의 Prometheus만 읽는다.
+      ACTUATOR_EXPOSURE: health,info,prometheus
     healthcheck:
       # JRE 이미지에 curl이 없어 bash의 /dev/tcp로 확인한다.
       test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /actuator/health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
