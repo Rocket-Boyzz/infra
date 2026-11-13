@@ -288,6 +288,7 @@ infra 변경(ROC-204)을 되돌려(revert) 머지하고 backend를 배포한다.
 | 수집 대상 | `backend` → `http://backend:8080/actuator/prometheus`(같은 compose 네트워크, nginx `edge`를 거치지 않음), `ai` → `http://ai.naeil-dev.internal:8000/metrics`, `node`(두 서버의 node-exporter, `instance` 라벨이 `backend`·`ai`), `prometheus`(자기 자신) |
 | 시계열 상한 | job마다 `sample_limit`(backend 20000, ai·prometheus 5000, node 2000). 고유값 라벨을 실수로 넣어 시계열이 폭증해도 메모리 상한을 지키려는 안전장치다. 넘으면 그 수집이 버려지고 `/targets`에 `sample limit exceeded`로 DOWN이 보인다 |
 | 대상 쪽 조건 | 서버에 떠 있는 이미지가 메트릭 경로를 낼 때만 UP이다. `backend`는 backend 레포 ROC-105 이후 이미지, `ai`는 ai 레포 ROC-81(2026-10-30 병합) 이후 이미지로 다시 배포돼야 한다. 그전 이미지는 `/actuator/prometheus`·`/metrics`가 없어 404로 DOWN이다(배포 실패 아님) |
+| backend 메트릭 경로 스위치 | backend 이미지는 `ACTUATOR_EXPOSURE`(기본 `health,info`)로 actuator 노출 목록을 정한다(backend ROC-326, 토큰 없는 `/actuator/prometheus` 노출 점검 결과). `backend.compose.yaml`이 `ACTUATOR_EXPOSURE: health,info,prometheus`를 **고정값**으로 넣어 메트릭 경로를 켠다. 이 값이 없으면 `backend` 수집 대상이 404로 DOWN이다. 빈 값으로 두면 `/actuator/health`까지 사라져 healthcheck가 실패하므로 `.env`에서 받지 않는다. 밖에서는 여전히 막혀 있다(CloudFront 경로 제한과 `edge`가 404) |
 | 주기·보관 | 15초마다 수집. 15일 또는 2GB 중 먼저 닿는 쪽에서 지움. 데이터는 이름 있는 볼륨 `naeil-dev-backend_prometheus_data`라 재배포·재시작·컨테이너 재생성에도 남는다 |
 | 화면 | 서버 안 `127.0.0.1:9090`에만 연다. 인증이 없으므로 서버 밖으로 열지 않는다. 관리 API·`/-/reload`(lifecycle)는 꺼져 있다 |
 | 설정 파일 | `deploy/dev/prometheus.yml`. `deploy/dev/backend.files`에 적혀 있어 backend 배포 때 서버의 `/opt/naeil-dev/backend/config/`로 간다 |
@@ -355,7 +356,7 @@ Alertmanager 설정처럼 backend 서버로 보낼 파일이 더 생기면: `dep
 | 배포가 `container naeil-dev-backend-prometheus-1 is unhealthy`로 실패 | `prometheus.yml` 문법 오류, 볼륨 권한·디스크 문제 | SSM 접속 후 `docker logs naeil-dev-backend-prometheus-1`. 설정 오류면 위 `promtool`로 고쳐 다시 배포 |
 | 배포가 `Prometheus /-/ready가 HTTP ... 입니다`로 실패 | 컨테이너는 떴지만 아직 준비 전이거나 포트 충돌 | `docker compose -p naeil-dev-backend ps`, 다시 배포 |
 | `/targets`에서 `backend`가 `sample limit exceeded`로 DOWN | 라벨에 고유값(사용자 ID·상품 ID 등)이 들어가 시계열이 폭증(`ai`도 같음) | 앱 레포에서 그 라벨을 없앤다. `prometheus.yml`의 `sample_limit`을 올리는 것은 메모리 상한(256MB)을 다시 따져 본 뒤에 한다 |
-| `/targets`에서 `backend`가 DOWN | backend가 아직 시작 중이거나, 떠 있는 이미지가 ROC-105 이전이라 `/actuator/prometheus`가 없음(404) | `docker compose -p naeil-dev-backend ps`, `/targets`의 오류 문구(`context deadline exceeded`, `404` 등)를 본다. 서버 안에서 `docker exec naeil-dev-backend-prometheus-1 wget -qO- http://backend:8080/actuator/prometheus`로 같은 경로를 직접 읽어 본다 |
+| `/targets`에서 `backend`가 DOWN | backend가 아직 시작 중이거나, 떠 있는 이미지가 ROC-105 이전이라 `/actuator/prometheus`가 없음(404), 또는 컨테이너에 `ACTUATOR_EXPOSURE`가 `prometheus`를 포함하지 않음(ROC-326, `docker exec naeil-dev-backend-backend-1 printenv ACTUATOR_EXPOSURE`로 확인) | `docker compose -p naeil-dev-backend ps`, `/targets`의 오류 문구(`context deadline exceeded`, `404` 등)를 본다. 서버 안에서 `docker exec naeil-dev-backend-prometheus-1 wget -qO- http://backend:8080/actuator/prometheus`로 같은 경로를 직접 읽어 본다 |
 | `/targets`에서 `node`의 `ai`가 DOWN | AI 서버 꺼짐, 보안 그룹에 9100 규칙이 없음(Terraform apply 전), AI 서버에 node-exporter가 없음 | 오류가 timeout이면 `terraform apply`(아래 "서버 자원 수집")와 AI 서버 배포를 확인한다 |
 | `/targets`에서 `ai`가 DOWN | AI 서버 꺼짐, 보안 그룹, 떠 있는 ai 이미지가 ROC-81 이전이라 `/metrics`가 없음(404) | 오류 문구가 `404`면 ai를 다시 배포하고, `no such host`면 내부 DNS, `connection refused`·timeout이면 AI 서버·보안 그룹을 본다 |
 | 포트 포워딩이 `TargetNotConnected` | 서버가 꺼졌거나 SSM 에이전트 미연결 | EC2 상태 확인 |
