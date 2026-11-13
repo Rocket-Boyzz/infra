@@ -6,8 +6,9 @@ name: Deploy dev
 # 실행 이벤트 (배포할 서비스는 scripts/plan-deploy.sh가 정한다)
 #   - 수동 실행: Actions > Deploy dev > Run workflow (서비스와 앱 레포 ref 지정)
 #   - 앱 레포 dispatch: event_type "deploy-dev". client_payload에 ref가 있는 서비스(backend_ref·ai_ref·frontend_ref)만 배포한다.
-#     앱 레포 develop push 때 보내는 워크플로: docs/deploy-dev.md
-#   - infra develop push: 배포 구성 파일이 바뀌었을 때 전부 배포
+#     앱 레포 main push 때 보내는 워크플로: docs/deploy-dev.md
+#   - infra main push: 배포 구성 파일이 바뀌었을 때 전부 배포
+# dispatch와 수동 실행은 infra 기본 브랜치의 워크플로·스크립트·compose로 돈다. 기본 브랜치는 main이어야 한다(docs/deploy-dev.md "브랜치와 배포")
 # 저장소 변수 DEV_DEPLOY_ENABLED가 'true'일 때만 실행한다(AWS 구성 전에는 건너뜀). 설정 방법: docs/deploy-dev.md
 on:
   workflow_dispatch:
@@ -19,20 +20,20 @@ on:
         default: all
       backend_ref:
         description: backend 브랜치·태그·커밋
-        default: develop
+        default: main
         required: true
       ai_ref:
         description: ai 브랜치·태그·커밋
-        default: develop
+        default: main
         required: true
       frontend_ref:
         description: frontend 브랜치·태그·커밋
-        default: develop
+        default: main
         required: true
   repository_dispatch:
     types: [deploy-dev]
   push:
-    branches: [develop]
+    branches: [main]
     paths:
       - docker/**
       - deploy/dev/**

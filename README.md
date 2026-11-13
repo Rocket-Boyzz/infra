@@ -30,7 +30,7 @@ scripts/write-env.sh env/dev.backend.env.example .env
 
 ## dev 환경 배포
 
-CloudFront·S3(프론트) → backend EC2 → AI EC2, RDS PostgreSQL 구성을 Terraform으로 만들고, `Deploy dev` 워크플로로 배포한다. backend와 AI 서버는 서로 다른 EC2에서 실행한다. 앱 레포 develop에 push되면 그 서비스만 배포한다(앱 레포에 요청 워크플로 추가 필요). 설정·배포·확인 방법은 [docs/deploy-dev.md](docs/deploy-dev.md)에 있다.
+CloudFront·S3(프론트) → backend EC2 → AI EC2, RDS PostgreSQL 구성을 Terraform으로 만들고, `Deploy dev` 워크플로로 배포한다. backend와 AI 서버는 서로 다른 EC2에서 실행한다. 앱 레포 main에 push되면 그 서비스만 배포한다(앱 레포에 요청 워크플로 추가 필요). 기능 브랜치는 `develop`으로 PR을 보내고, `develop` → `main` 병합 때 배포된다(infra 기본 브랜치도 `main`). 브랜치 흐름과 전환 순서는 [브랜치와 배포](docs/deploy-dev.md#브랜치와-배포)에 있다. 설정·배포·확인 방법은 [docs/deploy-dev.md](docs/deploy-dev.md)에 있다.
 
 backend 서버에서 Prometheus가 backend·AI 메트릭과 두 서버의 자원(node-exporter)을 15초마다 수집하고, Grafana가 대시보드(API·AI, 서버 자원)로 보여 준다. 두 화면은 서버 안(`127.0.0.1:9090`, `127.0.0.1:3000`)에만 열려 있고 SSM 포트 포워딩으로 본다. 보는 방법과 설정 바꾸는 법은 [Prometheus](docs/deploy-dev.md#prometheus), [Grafana](docs/deploy-dev.md#grafana)에 있다. Grafana 관리자 비밀번호 Secret(`GRAFANA_ADMIN_PASSWORD`)은 필수다.
 
