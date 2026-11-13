@@ -2,8 +2,8 @@
 # GitHub Actions에서 실행한다. 이번 실행에서 배포할 서비스와 ref를 정해 GITHUB_OUTPUT 형식(key=value)으로 출력한다.
 #   - 수동 실행(workflow_dispatch): SERVICES(all|backend|ai|frontend)로 고른 서비스
 #   - 앱 레포 dispatch(repository_dispatch): client_payload에 ref가 있는 서비스만. 하나도 없으면 전부
-#   - infra develop push: 전부(배포 구성이 바뀌었기 때문)
-# ref가 비어 있으면 develop을 쓴다.
+#   - infra main push: 전부(배포 구성이 바뀌었기 때문)
+# ref가 비어 있으면 main을 쓴다.
 #
 # 사용: EVENT=... SERVICES=... BACKEND_REF=... AI_REF=... FRONTEND_REF=... scripts/plan-deploy.sh >> "$GITHUB_OUTPUT"
 # 출력
@@ -62,7 +62,7 @@ is_selected() {
 
 images='[]'
 for service in "${all[@]}"; do
-  ref="${refs[$service]:-develop}"
+  ref="${refs[$service]:-main}"
   if is_selected "$service"; then
     echo "$service=true"
     echo "배포: $service ($ref)" >&2
@@ -73,5 +73,5 @@ for service in "${all[@]}"; do
     echo "$service=false"
   fi
 done
-echo "frontend_ref=${refs[frontend]:-develop}"
+echo "frontend_ref=${refs[frontend]:-main}"
 echo "images=$images"
