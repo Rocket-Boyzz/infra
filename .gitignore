@@ -1,0 +1,12 @@
+### 실제 비밀값 (커밋 금지) ###
+.env
+*.env
+!*.env.example
+Key_Value.txt
+
+### Terraform (상태 파일에 DB 비밀번호가 들어 있다) ###
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+crash.log

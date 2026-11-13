@@ -1,0 +1,16 @@
+# Grafana 대시보드 목록(ROC-142). /etc/grafana/dashboards의 JSON 파일을 "내일의 장" 폴더로 올린다.
+# 파일은 deploy/dev/grafana/dashboards/에 있고 backend 배포 때 서버의 config/grafana/dashboards로 간다(deploy/dev/backend.files).
+# 화면에서 고친 내용은 저장되지 않는다(allowUiUpdates: false). 바꾸려면 JSON 파일을 고쳐 배포한다.
+apiVersion: 1
+
+providers:
+  - name: naeil-dev
+    orgId: 1
+    folder: 내일의 장
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    # 파일은 배포 때 통째로 바뀌고 Grafana도 다시 만들어지므로 자주 다시 읽을 필요가 없다.
+    updateIntervalSeconds: 60
+    options:
+      path: /etc/grafana/dashboards

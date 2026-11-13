@@ -1,0 +1,348 @@
+name: Deploy dev
+
+# dev 환경(AWS)에 backend·ai·frontend를 배포하고 요청 왕복을 확인한다. (ROC-140)
+#   이미지 빌드 → ECR push → AI EC2 배포 → backend EC2 배포(backend → AI 확인) → 프론트 S3 배포 → CloudFront로 Smoke Test
+#   backend와 AI 서버는 서로 다른 EC2에서 실행한다.
+# 실행 이벤트 (배포할 서비스는 scripts/plan-deploy.sh가 정한다)
+#   - 수동 실행: Actions > Deploy dev > Run workflow (서비스와 앱 레포 ref 지정)
+#   - 앱 레포 dispatch: event_type "deploy-dev". client_payload에 ref가 있는 서비스(backend_ref·ai_ref·frontend_ref)만 배포한다.
+#     앱 레포 main push 때 보내는 워크플로: docs/deploy-dev.md
+#   - infra main push: 배포 구성 파일이 바뀌었을 때 전부 배포
+# dispatch와 수동 실행은 infra 기본 브랜치의 워크플로·스크립트·compose로 돈다. 기본 브랜치는 main이어야 한다(docs/deploy-dev.md "브랜치와 배포")
+# 저장소 변수 DEV_DEPLOY_ENABLED가 'true'일 때만 실행한다(AWS 구성 전에는 건너뜀). 설정 방법: docs/deploy-dev.md
+on:
+  workflow_dispatch:
+    inputs:
+      services:
+        description: 배포할 서비스
+        type: choice
+        options: [all, backend, ai, frontend]
+        default: all
+      backend_ref:
+        description: backend 브랜치·태그·커밋
+        default: main
+        required: true
+      ai_ref:
+        description: ai 브랜치·태그·커밋
+        default: main
+        required: true
+      frontend_ref:
+        description: frontend 브랜치·태그·커밋
+        default: main
+        required: true
+  repository_dispatch:
+    types: [deploy-dev]
+  push:
+    branches: [main]
+    paths:
+      - docker/**
+      - deploy/dev/**
+      - env/dev.*.env.example
+      - scripts/write-env.sh
+      - scripts/plan-deploy.sh
+      - scripts/pack-service-files.sh
+      - scripts/remote-deploy.sh
+      - scripts/smoke-dev.sh
+      - .github/workflows/deploy-dev.yml
+
+permissions:
+  contents: read
+  id-token: write
+
+# 같은 서비스의 배포는 들어온 순서대로 하나씩 하고, 진행 중인 배포는 취소하지 않는다.
+# 기다리는 실행이 있을 때 같은 서비스의 새 실행이 오면 기다리던 실행은 취소된다(최신 커밋만 배포).
+# 서비스마다 그룹을 나눠서, 다른 서비스의 push 때문에 배포가 빠지지 않게 한다.
+concurrency:
+  group: deploy-dev-${{ github.event_name == 'workflow_dispatch' && inputs.services || github.event.client_payload.backend_ref && 'backend' || github.event.client_payload.ai_ref && 'ai' || github.event.client_payload.frontend_ref && 'frontend' || 'all' }}
+  cancel-in-progress: false
+
+# 작업은 레포 변수 CI_RUNS_ON으로 실행할 곳을 고른다. 비우면 GitHub 서버(ubuntu-latest), 지금은 팀 맥미니 ["self-hosted","macmini"](qa docs/test-env.md "실행할 곳").
+# 맥미니에는 bash 4 이상(scripts의 declare -A·mapfile)과 aws CLI를 Homebrew로 설치해 두었다.
+env:
+  IMAGE_TAG: ${{ github.run_id }}-${{ github.run_attempt }}
+
+jobs:
+  plan:
+    name: Plan
+    if: vars.DEV_DEPLOY_ENABLED == 'true'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    outputs:
+      images: ${{ steps.plan.outputs.images }}
+      backend: ${{ steps.plan.outputs.backend }}
+      ai: ${{ steps.plan.outputs.ai }}
+      frontend: ${{ steps.plan.outputs.frontend }}
+      frontend_ref: ${{ steps.plan.outputs.frontend_ref }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Choose services
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          SERVICES: ${{ inputs.services }}
+          BACKEND_REF: ${{ inputs.backend_ref || github.event.client_payload.backend_ref }}
+          AI_REF: ${{ inputs.ai_ref || github.event.client_payload.ai_ref }}
+          FRONTEND_REF: ${{ inputs.frontend_ref || github.event.client_payload.frontend_ref }}
+        run: scripts/plan-deploy.sh >> "$GITHUB_OUTPUT"
+
+  build-image:
+    name: Build ${{ matrix.service }} image
+    needs: plan
+    if: needs.plan.outputs.images != '[]'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    environment: dev
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.images) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: infra
+
+      - name: Checkout ${{ matrix.service }}
+        uses: actions/checkout@v7
+        with:
+          repository: Rocket-Boyzz/${{ matrix.service }}
+          ref: ${{ matrix.ref }}
+          token: ${{ secrets.APP_REPOS_TOKEN }}
+          path: app
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - uses: aws-actions/amazon-ecr-login@v2
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: app
+          file: infra/docker/${{ matrix.service }}.Dockerfile
+          # dev EC2(t3.small)는 x86_64다. arm64 맥미니에서 빌드해도 amd64 이미지를 만든다.
+          platforms: linux/amd64
+          push: true
+          tags: ${{ vars.ECR_REGISTRY }}/${{ vars.ECR_REPOSITORY_PREFIX }}/${{ matrix.service }}:${{ env.IMAGE_TAG }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  # AI 서버를 먼저 띄운다. backend 배포 때 backend → AI 연결을 확인하기 때문이다.
+  # 서버 하나에는 한 번에 한 배포만 한다(서비스 지정 실행과 전체 실행이 겹칠 때).
+  deploy-ai:
+    name: Deploy ai to AI EC2
+    needs: [plan, build-image]
+    if: ${{ !cancelled() && needs.plan.outputs.ai == 'true' && needs.build-image.result == 'success' }}
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    environment: dev
+    timeout-minutes: 15
+    concurrency:
+      group: deploy-dev-server-ai
+      cancel-in-progress: false
+    env:
+      DEPLOY_PREFIX: s3://${{ vars.DEPLOY_BUCKET }}/dev/ai
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      # AI 서버 키 목록에 있는 값으로만 .env를 만든다(ROC-139). DB 키는 넘기지 않는다.
+      # 비밀값은 Secrets, 모델·추적 설정은 Variables에서 읽는다. 비어 있으면 ai 기본값을 쓴다(ROC-177).
+      # AI_SERVICE_TOKEN은 backend와 같은 Secret이다. AI 서버가 /ai/v1/ 요청의 Bearer 토큰 검증에 쓴다(비우면 검증 안 함, ROC-185·ai ROC-193).
+      # 모델·시간 상한·월 예산은 ai .env.example의 키와 이름이 같다(ROC-294). AI_BUDGET_FILE은 compose가 볼륨 경로로 고정하므로 넘기지 않는다.
+      - name: Write .env
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }}
+          AI_SERVICE_TOKEN: ${{ secrets.AI_SERVICE_TOKEN }}
+          INSIGHT_MODEL: ${{ vars.INSIGHT_MODEL }}
+          DECISION_MODEL: ${{ vars.DECISION_MODEL }}
+          IDEA_MODEL: ${{ vars.IDEA_MODEL }}
+          TREND_MODEL: ${{ vars.TREND_MODEL }}
+          TREND_REASONING_EFFORT: ${{ vars.TREND_REASONING_EFFORT }}
+          INTRO_DRAFT_MODEL: ${{ vars.INTRO_DRAFT_MODEL }}
+          INTRO_CHECK_MODEL: ${{ vars.INTRO_CHECK_MODEL }}
+          LLM_TIMEOUT_SECONDS: ${{ vars.LLM_TIMEOUT_SECONDS }}
+          BANNED_JUDGE_MODE: ${{ vars.BANNED_JUDGE_MODE }}
+          BANNED_JUDGE_MODEL: ${{ vars.BANNED_JUDGE_MODEL }}
+          BANNED_JUDGE_INSIGHT_TIMEOUT_SECONDS: ${{ vars.BANNED_JUDGE_INSIGHT_TIMEOUT_SECONDS }}
+          BANNED_JUDGE_TREND_TIMEOUT_SECONDS: ${{ vars.BANNED_JUDGE_TREND_TIMEOUT_SECONDS }}
+          IDEA_WAIT_TTL_SECONDS: ${{ vars.IDEA_WAIT_TTL_SECONDS }}
+          AI_MONTHLY_BUDGET_USD: ${{ vars.AI_MONTHLY_BUDGET_USD }}
+          LANGSMITH_TRACING: ${{ vars.LANGSMITH_TRACING }}
+          LANGSMITH_PROJECT: ${{ vars.LANGSMITH_PROJECT }}
+          LANGSMITH_WORKSPACE_ID: ${{ vars.LANGSMITH_WORKSPACE_ID }}
+          AI_IMAGE: ${{ vars.ECR_REGISTRY }}/${{ vars.ECR_REPOSITORY_PREFIX }}/ai:${{ env.IMAGE_TAG }}
+        run: |
+          scripts/write-env.sh env/dev.ai.env.example "$RUNNER_TEMP/ai.env"
+          printf 'AI_IMAGE=%s\n' "$AI_IMAGE" >> "$RUNNER_TEMP/ai.env"
+
+      - name: Upload deploy files
+        run: |
+          aws s3 cp --quiet deploy/dev/ai.compose.yaml "$DEPLOY_PREFIX/compose.yaml"
+          aws s3 cp --quiet deploy/dev/deploy.sh "$DEPLOY_PREFIX/deploy.sh"
+          aws s3 cp --quiet "$RUNNER_TEMP/ai.env" "$DEPLOY_PREFIX/.env"
+          rm -f "$RUNNER_TEMP/ai.env"
+
+      - name: Run deploy on AI EC2
+        env:
+          INSTANCE_ID: ${{ vars.AI_INSTANCE_ID }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+        run: scripts/remote-deploy.sh "$INSTANCE_ID" "$DEPLOY_PREFIX" "$AWS_REGION" ai
+
+  # AI를 배포하지 않는 실행이면(deploy-ai 건너뜀) 이미 떠 있는 AI 서버로 연결을 확인한다.
+  deploy-backend:
+    name: Deploy backend to backend EC2
+    needs: [plan, build-image, deploy-ai]
+    if: ${{ !cancelled() && needs.plan.outputs.backend == 'true' && needs.build-image.result == 'success' && needs.deploy-ai.result != 'failure' }}
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    environment: dev
+    timeout-minutes: 15
+    concurrency:
+      group: deploy-dev-server-backend
+      cancel-in-progress: false
+    env:
+      DEPLOY_PREFIX: s3://${{ vars.DEPLOY_BUCKET }}/dev/backend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      # backend 키 목록에 있는 값으로만 .env를 만든다(ROC-139).
+      # 이미지 저장소·콜백 주소·AI 서버 주소는 비밀값이 아니라 Terraform 출력(Environment 변수)으로 채운다.
+      # ORIGIN_VERIFY_SECRET은 필수다. 비면 이 단계에서 멈춘다(nginx가 검사 없이 열리지 않게, ADR-054).
+      # GRAFANA_ADMIN_PASSWORD도 필수다. 비면 이 단계에서 멈춘다(Grafana가 기본 비밀번호로 뜨지 않게, ROC-142).
+      # SLACK_WEBHOOK_URL도 필수다. 비거나 Slack 주소 형식이 아니면 이 단계에서 멈춘다(Grafana 알림 수신처, ROC-143).
+      - name: Write .env
+        env:
+          DB_URL: ${{ secrets.DB_URL }}
+          DB_USERNAME: ${{ secrets.DB_USERNAME }}
+          DB_PASSWORD: ${{ secrets.DB_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          KAKAO_CLIENT_ID: ${{ secrets.KAKAO_CLIENT_ID }}
+          KAKAO_CLIENT_SECRET: ${{ secrets.KAKAO_CLIENT_SECRET }}
+          NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
+          NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          OAUTH_ALLOWED_REDIRECT_URIS: ${{ vars.DEV_BASE_URL }}/oauth/callback/kakao,${{ vars.DEV_BASE_URL }}/oauth/callback/naver,${{ vars.DEV_BASE_URL }}/oauth/callback/google
+          STORAGE_TYPE: s3
+          IMAGE_PUBLIC_BASE_URL: ${{ vars.DEV_BASE_URL }}
+          S3_BUCKET: ${{ vars.IMAGE_BUCKET }}
+          S3_REGION: ${{ vars.AWS_REGION }}
+          AI_BASE_URL: ${{ vars.AI_INTERNAL_URL }}
+          AI_SERVICE_TOKEN: ${{ secrets.AI_SERVICE_TOKEN }}
+          NAVER_DATALAB_CLIENT_ID: ${{ secrets.NAVER_DATALAB_CLIENT_ID }}
+          NAVER_DATALAB_CLIENT_SECRET: ${{ secrets.NAVER_DATALAB_CLIENT_SECRET }}
+          NAVER_SEARCHAD_CUSTOMER_ID: ${{ secrets.NAVER_SEARCHAD_CUSTOMER_ID }}
+          NAVER_SEARCHAD_API_KEY: ${{ secrets.NAVER_SEARCHAD_API_KEY }}
+          NAVER_SEARCHAD_SECRET_KEY: ${{ secrets.NAVER_SEARCHAD_SECRET_KEY }}
+          ORIGIN_VERIFY_SECRET: ${{ secrets.ORIGIN_VERIFY_SECRET }}
+          ORIGIN_VERIFY_SECRET_NEXT: ${{ secrets.ORIGIN_VERIFY_SECRET_NEXT }}
+          GRAFANA_ADMIN_PASSWORD: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          BACKEND_IMAGE: ${{ vars.ECR_REGISTRY }}/${{ vars.ECR_REPOSITORY_PREFIX }}/backend:${{ env.IMAGE_TAG }}
+        run: |
+          scripts/write-env.sh env/dev.backend.env.example "$RUNNER_TEMP/backend.env"
+          printf 'BACKEND_IMAGE=%s\n' "$BACKEND_IMAGE" >> "$RUNNER_TEMP/backend.env"
+
+      - name: Upload deploy files
+        run: |
+          # 추가 설정 파일(Prometheus ROC-141, Grafana ROC-142 등)은 deploy/dev/backend.files에 적힌 것을 묶어 올린다.
+          # 묶음이 실패하면 여기서 멈추도록 비밀값이 든 .env 업로드보다 먼저 한다(실패한 배포 뒤에 .env가 버킷에 남지 않게).
+          scripts/pack-service-files.sh backend "$RUNNER_TEMP/backend.files.tgz"
+          aws s3 cp --quiet "$RUNNER_TEMP/backend.files.tgz" "$DEPLOY_PREFIX/files.tgz"
+          rm -f "$RUNNER_TEMP/backend.files.tgz"
+          aws s3 cp --quiet deploy/dev/backend.compose.yaml "$DEPLOY_PREFIX/compose.yaml"
+          aws s3 cp --quiet deploy/dev/deploy.sh "$DEPLOY_PREFIX/deploy.sh"
+          aws s3 cp --quiet "$RUNNER_TEMP/backend.env" "$DEPLOY_PREFIX/.env"
+          rm -f "$RUNNER_TEMP/backend.env"
+
+      # backend 컨테이너 안에서 AI 서버(내부 도메인)까지 요청이 가는지, 서버의 8080이 헤더 없는 요청에 403을 주는지,
+      # 모니터링이 준비됐는지 함께 확인한다: node-exporter(/metrics), Prometheus(/-/ready), Grafana(/api/health). 수집 대상이 DOWN인 것은 실패가 아니다(ADR-046).
+      - name: Run deploy on backend EC2
+        env:
+          INSTANCE_ID: ${{ vars.BACKEND_INSTANCE_ID }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
+          AI_HEALTH_URL: ${{ vars.AI_INTERNAL_URL }}/health
+        run: scripts/remote-deploy.sh "$INSTANCE_ID" "$DEPLOY_PREFIX" "$AWS_REGION" backend "$AI_HEALTH_URL"
+
+  deploy-frontend:
+    name: Deploy frontend to S3
+    needs: plan
+    if: needs.plan.outputs.frontend == 'true'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    environment: dev
+    timeout-minutes: 15
+    concurrency:
+      group: deploy-dev-server-frontend
+      cancel-in-progress: false
+    steps:
+      - name: Checkout frontend
+        uses: actions/checkout@v7
+        with:
+          repository: Rocket-Boyzz/frontend
+          ref: ${{ needs.plan.outputs.frontend_ref }}
+          token: ${{ secrets.APP_REPOS_TOKEN }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+
+      # 브라우저는 CloudFront 주소 하나로 프론트와 API를 함께 부른다.
+      # VITE_API_BASE_URL을 비워 두면 앱이 같은 출처의 /api/v1을 부른다(CloudFront가 /api/*를 backend로 보냄).
+      # 소셜 로그인 클라이언트 ID는 backend와 같은 값이고 브라우저에 공개되는 값이다. 비어 있으면 버튼이 "준비 중"을 보여 준다.
+      - name: Build
+        env:
+          VITE_API_BASE_URL: ""
+          VITE_OAUTH_KAKAO_CLIENT_ID: ${{ secrets.KAKAO_CLIENT_ID }}
+          VITE_OAUTH_NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
+          VITE_OAUTH_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+        run: npm run build
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      # 해시가 붙은 정적 파일은 오래 캐시하고, index.html은 매번 새로 받게 한다.
+      - name: Upload to S3
+        env:
+          BUCKET: ${{ vars.FRONTEND_BUCKET }}
+        run: |
+          aws s3 sync dist "s3://$BUCKET" --delete --exclude index.html \
+            --cache-control "public, max-age=31536000, immutable"
+          aws s3 cp dist/index.html "s3://$BUCKET/index.html" --cache-control "no-cache"
+
+      - name: Invalidate CloudFront
+        env:
+          DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+        run: aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths "/*" --query Invalidation.Id --output text
+
+  # 배포하지 않은 서비스도 이미 떠 있는 것으로 함께 확인한다. 앞 작업이 하나라도 실패하면 건너뛴다.
+  smoke-test:
+    name: Smoke test
+    needs: [plan, build-image, deploy-ai, deploy-backend, deploy-frontend]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') }}
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    environment: dev
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Browser → CloudFront → frontend·backend
+        env:
+          BASE_URL: ${{ vars.DEV_BASE_URL }}
+        run: scripts/smoke-dev.sh "$BASE_URL"

@@ -1,0 +1,61 @@
+# Prometheus 수집 설정(공통 ADR-046). backend 서버의 backend compose가 읽는다.
+# Deploy dev의 backend 배포가 deploy/dev/backend.files에 적힌 파일과 함께 서버로 보낸다.
+# 바꾸면 다음 backend 배포 때 deploy.sh가 Prometheus를 새 설정으로 다시 만든다(docs/deploy-dev.md "Prometheus").
+#
+# 규칙
+#   - 라벨에 사용자 ID·상품 ID·jobId·traceId 같은 고유값을 넣지 않는다(시계열이 무한히 늘어난다, ADR-046).
+#   - 이 파일에서 일부러 붙이는 라벨은 없다. Prometheus가 붙이는 job·instance만 쓴다.
+#   - 대상이 DOWN이어도 배포는 실패하지 않는다. backend가 아직 안 떴거나 AI 서버가 꺼져 있을 수 있고,
+#     서버에 떠 있는 이미지가 메트릭 경로가 생기기 전 것이면 404로 DOWN이다(아래 backend·ai 설명).
+#   - job마다 sample_limit(한 번 수집에서 받는 시계열 수 상한)을 둔다. 고유값 라벨을 실수로 넣어 시계열이 폭증해도
+#     Prometheus 메모리 상한(256MB, backend.compose.yaml)을 지키려는 안전장치다. 넘으면 그 수집은 통째로 버려지고
+#     대상이 DOWN(오류: sample limit exceeded)으로 보이므로, 정상 규모보다 충분히 크게 잡는다.
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+
+scrape_configs:
+  # Prometheus 자신. 정상일 때 시계열은 1,000개 안팎이다.
+  - job_name: prometheus
+    sample_limit: 5000
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # backend. 같은 compose 네트워크의 서비스 이름으로 직접 읽는다.
+  # 호스트의 8080은 nginx(edge)가 X-Origin-Verify 헤더 없는 요청을 403으로 막으므로 거치지 않는다(공통 ADR-054).
+  # /actuator/prometheus는 backend가 인증 없이 허용하지만, CloudFront가 /api/*, /actuator/health만 backend로 보내므로 브라우저에서는 닿지 않는다.
+  # 이 경로는 backend 레포 ROC-105 이후 이미지부터 있다(Spring Boot 기본 메트릭 + 3초 SLO 구간, 공통 ADR-056). 그전 이미지는 404로 DOWN이다.
+  # 정상일 때 수천 개 이하로 본다(JVM·Tomcat·Hikari + http_server_requests. uri 태그는 Micrometer 기본으로 100개까지만 늘어난다).
+  - job_name: backend
+    metrics_path: /actuator/prometheus
+    sample_limit: 20000
+    static_configs:
+      - targets: ["backend:8080"]
+
+  # AI 서버. VPC 내부 DNS 이름으로 읽는다. AI 8000은 backend 서버 보안 그룹에서만 열려 있다(ADR-001).
+  # ai 레포 develop 기준(ROC-81, 2026-10-30 병합)으로 GET /metrics(prometheus_client)가 있고, AI 서비스 토큰 검사는
+  # /ai/v1/ 경로에만 걸려 /metrics는 토큰 없이 읽힌다. 서버에 떠 있는 ai 이미지가 ROC-81 이전 것이면 404로 DOWN이다.
+  # 정상일 때 수백 개 이하로 본다(파이썬 프로세스 기본 메트릭 + 앱 메트릭).
+  - job_name: ai
+    metrics_path: /metrics
+    sample_limit: 5000
+    static_configs:
+      - targets: ["ai.naeil-dev.internal:8000"]
+
+  # 서버 자원(CPU·메모리·디스크·네트워크). 두 서버의 node_exporter(ROC-142)를 읽는다. Grafana "서버 자원" 대시보드가 쓴다.
+  # instance를 사람이 읽을 수 있게 backend·ai로 붙인다(Grafana의 서버 선택 변수가 이 값을 쓴다).
+  # node_exporter는 호스트 네트워크로 떠서 호스트의 모든 인터페이스에 9100을 연다. 그래서 읽는 쪽 주소가 다르다.
+  #   - backend 서버: Prometheus는 compose 네트워크에 있어 host.docker.internal(extra_hosts의 host-gateway)로 호스트의 9100을 읽는다.
+  #     backend 보안 그룹에는 9100 규칙이 없어 서버 밖에서는 닿지 않는다.
+  #   - AI 서버: VPC 내부 DNS로 읽는다. AI 보안 그룹은 backend 보안 그룹에서 오는 9100만 연다(terraform/dev/network.tf).
+  # 서버당 시계열은 수집기를 줄여(deploy/dev/*.compose.yaml) 수백 개다(로컬 Docker Desktop VM, CPU 22개에서 679개). 상한 2000은 t3.small(2 vCPU) 기준으로 넉넉하다.
+  # 대상이 DOWN이어도 배포는 실패하지 않는다(AI 서버가 꺼져 있을 수 있다).
+  - job_name: node
+    sample_limit: 2000
+    static_configs:
+      - targets: ["host.docker.internal:9100"]
+        labels:
+          instance: backend
+      - targets: ["ai.naeil-dev.internal:9100"]
+        labels:
+          instance: ai
