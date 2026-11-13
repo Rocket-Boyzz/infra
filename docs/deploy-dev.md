@@ -573,7 +573,7 @@ infra 변경(ROC-142)을 되돌려 머지하고 backend를 배포한다. `--remo
 - **backend 서버가 죽으면 알림이 없다.** Prometheus·Grafana가 같은 서버에서 돌아서, 서버가 통째로 꺼지거나 EC2가 죽으면 알림을 보낼 쪽도 함께 죽는다. 서버를 일부러 꺼 둔 동안(비용 절감을 위해 EC2를 중지)에도 마찬가지다. 서버 밖에서 지켜 보려면 별도 구성(AWS CloudWatch 알람 등)이 필요하고 이번 범위가 아니다.
 - **AI 서버만 꺼 두면 `서비스 다운` 알림이 간다**(job ai와 node, 2분 뒤). 일부러 껐다면 위 silence를 쓴다. AI 서버 배포에서 이미지를 받느라 AI가 2분 넘게 내려가 있어도 알림이 올 수 있다.
 - API 5xx·3초 지연 규칙은 이번에 만들지 않았다. 대시보드로만 본다.
-- 서버에 떠 있는 backend·ai 이미지가 메트릭 경로가 생기기 전 버전(backend ROC-105, ai ROC-81 이전)이면 수집이 404로 DOWN이 되어 `서비스 다운` 알림이 간다. develop을 병합한 main 이미지는 둘 다 메트릭 경로가 있다.
+- 서버에 떠 있는 backend·ai 이미지가 메트릭 경로가 생기기 전 버전(backend ROC-105, ai ROC-81 이전)이면 수집이 404로 DOWN이 되어 `서비스 다운` 알림이 간다. develop → main 전환 뒤의 main 이미지는 둘 다 메트릭 경로가 있다([전환 순서](#develop--main-전환-순서-roc-145)).
 - AI 서버 401은 시계열이 새로 생긴 뒤 **첫 한 건**을 놓친다(Prometheus `increase`의 성질). 토큰이 틀리면 요청마다 401이라 곧 이어서 잡힌다.
 - 알림 상태는 Grafana 볼륨에 있다. 볼륨을 지우면(`docker compose down -v`, 처음부터 다시) 진행 중이던 알림 상태가 초기화된다.
 - Slack 전송이 실패하면(주소 폐기·Slack 장애) Grafana가 재시도하지만 결국 메시지가 가지 않을 수 있다. 그 사실은 Grafana 화면(Alerting > Contact points)과 Grafana 로그에만 남는다. 이때 Grafana 로그에는 Webhook 주소 전체가 찍히므로 로그를 붙여 넣거나 공유하지 않는다(노출됐다면 Slack에서 주소를 폐기하고 다시 발급한다).
@@ -622,6 +622,7 @@ backend 서버(t3.small, 메모리 1,909MB, 스왑 2GB)에서 컨테이너별 �
 | **infra main push:** `docker/`, `deploy/dev/`, `env/dev.*.env.example`, 배포 스크립트, 워크플로가 바뀔 때 | 전부(앱 코드는 각 앱 레포 `main`) |
 
 - 기능 브랜치를 `develop`에 병합하는 것만으로는 배포되지 않는다. `develop`을 `main`으로 병합할 때 배포된다([브랜치와 배포](#브랜치와-배포)).
+- dispatch의 `client_payload`에 `backend_ref`·`ai_ref`·`frontend_ref`가 하나도 없으면 3개 서비스를 모두 `main`(기본값)으로 배포한다. 일부만 배포하려면 그 서비스의 ref만 넣는다.
 - 처음 배포는 수동 실행 `all`로 한다. 서비스 하나만 배포해도 Smoke Test가 나머지 서비스까지 확인하기 때문이다.
 - 같은 서비스의 배포는 들어온 순서대로 하나씩 한다. 배포 중에 같은 레포에 push가 여러 번 들어오면 마지막 커밋만 배포한다. 다른 서비스의 배포는 서로 막지 않는다.
 - 배포 중에는 그 서버의 컨테이너를 바꾸는 동안(backend는 최대 1~2분) 요청이 실패할 수 있다.
@@ -649,12 +650,35 @@ develop ─ 병합 PR ─> main                  (앱 레포는 request-dev-depl
 ### develop → main 전환 순서 (ROC-145)
 배포 기준을 `develop`에서 `main`으로 바꿀 때의 순서다. 순서가 어긋나면 `main`에 아직 없는 코드를 배포하거나, 옛 `develop` 워크플로가 도는 동안 배포가 섞인다.
 
+이 변경(ROC-145 PR)은 **전환 당일에** infra `develop`에 병합하고 곧바로 전환을 진행한다. 전환 전에 미리 `develop`에 넣지 않는다. 병합하면 수동 실행의 ref 기본값이 `main`으로 바뀌고 infra `develop` push로는 배포되지 않으므로, 전환이 끝나기 전에 이 상태로 오래 두지 않는다.
+
 1. `DEV_DEPLOY_ENABLED`를 끈다(Variables에서 `'true'`가 아닌 값으로). 사용자가 한다.
-2. 앱 레포 3곳(backend·ai·frontend)의 `request-dev-deploy.yml` 트리거를 `branches: [main]`으로 바꾸는 PR을 `develop`에 병합한다. 앱 레포 담당자가 한다.
-3. 5개 레포(backend·ai·frontend·infra·qa)에서 `develop` → `main` 병합 PR을 올리고 병합한다. 병합은 레포 담당자가 한다. 앱 레포 `main`에 병합되면 2번에서 바꾼 트리거가 dispatch를 보내지만, 1번에서 껐으므로 배포는 건너뛴다.
-4. infra 기본 브랜치를 `main`으로 바꾼다. 사용자가 한다.
-5. `DEV_DEPLOY_ENABLED`를 켠다. 사용자가 한다.
-6. Actions > **Deploy dev** > Run workflow로 `all`을 ref 기본값(`main`) 그대로 실행하고, 로그의 `배포: backend (main)` 같은 줄과 Smoke Test 통과를 확인한다.
+2. 이 PR(ROC-145)을 infra `develop`에 병합한다. 1번 뒤에 한다. 병합은 infra 담당자가 한다.
+3. 앱 레포 3곳(backend·ai·frontend)의 `request-dev-deploy.yml`(ROC-267·268·269로 이미 `develop`에 있고 `branches: [develop]`이다) 트리거를 `branches: [main]`으로 바꾸는 PR을 `develop`에 병합한다. 앱 레포 담당자가 한다.
+4. 5개 레포(backend·ai·frontend·infra·qa)에서 `develop` → `main` 병합 PR을 올리고 병합한다. 병합은 레포 담당자가 한다. 앱 레포 `main`에 병합되면 3번에서 바꾼 트리거가 dispatch를 보내고 infra `main` push 트리거도 돌지만, 1번에서 껐으므로 배포는 건너뛴다.
+5. 병합이 끝났는지 확인한다. 각 레포의 `main`이 `develop`의 최신 커밋을 모두 포함해야 하므로 아래 값이 **0**이어야 한다(`develop`이 `main`보다 앞선 커밋 수).
+   ```bash
+   for repo in backend ai frontend infra; do
+     echo "$repo: $(gh api repos/Rocket-Boyzz/$repo/compare/main...develop --jq .ahead_by)"
+   done
+   ```
+6. infra 기본 브랜치를 `main`으로 바꾼다. 사용자가 한다.
+7. 스위치를 켜기 전에 **필요한 Secret 등록과 `terraform apply`가 끝났는지** 확인한다. 2026-11-12 기준으로 ROC-141·142의 apply와 `GRAFANA_ADMIN_PASSWORD`·`SLACK_WEBHOOK_URL`·`AI_SERVICE_TOKEN` Secret 등록은 끝났다. 이후 새 키나 리소스가 생겼으면 그것도 확인한다. 또 GitHub `dev` Environment에 배포 브랜치 제한이 생겼다면 `main`을 허용해야 한다(2026-11-12 기준 제한 없음).
+8. `DEV_DEPLOY_ENABLED`를 켠다. 사용자가 한다.
+9. Actions > **Deploy dev** > Run workflow로 `all`을 ref 기본값(`main`) 그대로 실행하고, 로그의 `배포: backend (main)` 같은 줄과 Smoke Test 통과를 확인한다.
+
+> **주의:** 2번(이 PR이 `develop`에 들어간 뒤)부터 9번 전까지는 수동 실행의 ref 기본값 `main`에 아직 `develop`의 코드가 없을 수 있다. 이 구간에 수동 실행하려면 ref를 `develop`으로 직접 입력한다.
+
+후속(이 PR 밖): `Rocket-Boyzz/qa`의 `Test dev` 워크플로 ref 기본값(`develop`)과 qa 레포 Environment(`develop`만 배포 허용)는 qa 담당이 `main` 기준으로 바꿔야 한다.
+
+### 되돌리기
+전환 뒤 문제가 생겨 `develop` 기준으로 돌아갈 때의 순서다. 순서를 지킨다.
+
+1. `DEV_DEPLOY_ENABLED`를 끈다.
+2. infra 기본 브랜치를 `develop`으로 되돌린다. dispatch가 `develop`의 워크플로로 돌게 하기 위해서다.
+3. ROC-145 변경을 되돌리는(revert) PR을 infra `develop`에 병합한다. 그래야 `develop` push 트리거(`branches: [develop]`)와 ref 기본값 `develop`이 돌아온다. 이 PR이 병합 커밋이면 `git revert -m 1 <병합 커밋>`으로 만든다.
+4. 앱 레포 3곳의 `request-dev-deploy.yml` 트리거를 `branches: [develop]`으로 되돌리는 PR을 각 앱 레포 `develop`에 병합한다.
+5. `DEV_DEPLOY_ENABLED`를 켜고, 수동 실행으로 확인한다.
 
 ### 앱 레포 main push 때 자동 배포 연결
 각 앱 레포(backend·ai·frontend)에 아래 파일을 넣는다. 앱 레포 작업이라 각 레포 담당자가 넣는다.
@@ -717,8 +741,8 @@ jobs:
 ## 아직 하지 않은 것
 - **알림 범위:** 서비스 다운·AI 작업 실패·서버 자원만 알린다(ROC-143). API 5xx·3초 지연 규칙은 만들지 않았다. backend 서버 자체가 죽으면(같은 서버의 Prometheus·Grafana도 죽음) 알림이 가지 않는다([한계](#한계)).
 - **메모리 상한 재측정:** 2026-11-12 실측으로 backend 960MB·grafana 384MB·ai 1GB 상한을 정했다(ROC-144). 새 상한을 배포한 뒤 며칠 `docker stats`·`free -m`으로 다시 측정해, 사용 가능 메모리와 OOM 재시작이 기대한 범위인지 확인하고 필요하면 조정한다([메모리 예산](#메모리-예산)).
-- **앱 레포 자동 배포 연결:** 위 `request-dev-deploy.yml`과 `INFRA_DISPATCH_TOKEN`을 각 앱 레포에 아직 넣지 않았다. 그 전까지는 수동 실행으로 배포한다.
-- **develop → main 전환(ROC-145):** 위 [전환 순서](#develop--main-전환-순서-roc-145)를 아직 하지 않았다. 전환 전에는 infra 기본 브랜치가 `develop`이라 dispatch가 `develop` 워크플로로 돈다. 핫픽스 절차는 팀이 정하지 않았다.
+- **앱 레포 자동 배포 연결:** 위 `request-dev-deploy.yml`은 앱 레포 3곳의 `develop`에 이미 들어 있다(ROC-267·268·269, `branches: [develop]`). 전환 때 `branches: [main]`으로 바꾼다([전환 순서](#develop--main-전환-순서-roc-145)).
+- **develop → main 전환(ROC-145):** 위 [전환 순서](#develop--main-전환-순서-roc-145)를 아직 하지 않았다. 이 변경은 전환 당일에 `develop`에 병합한다. 전환 전에는 infra 기본 브랜치가 `develop`이라 dispatch가 `develop` 워크플로로 돈다. 핫픽스 절차는 팀이 정하지 않았다.
 - **AI만 배포할 때 backend → AI 확인:** backend 배포 때만 확인한다. AI만 배포하면 AI 컨테이너 헬스체크만 본다.
 - **CloudFront → backend 구간 HTTPS:** 브라우저 → CloudFront는 HTTPS(`naeil-market.kro.kr` 인증서, [3. 도메인 연결](#3-도메인-연결-내도메인한국))지만, CloudFront → backend EC2 구간은 HTTP다. 보안 그룹은 CloudFront 접두사 목록(다른 사람의 CloudFront 포함)만 허용하고, 우리 CloudFront에서 온 요청인지는 nginx가 비밀 헤더로 확인한다([CloudFront 원본 확인](#cloudfront-원본-확인-x-origin-verify)). 헤더도 이 구간에서는 암호화되지 않는다.
 - **CloudFront를 거쳐 오는 남용 제한:** 요청 수 제한은 정하지 않았다(ADR-054 범위 밖).

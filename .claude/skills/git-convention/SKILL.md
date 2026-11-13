@@ -35,7 +35,6 @@ description: 내일의 장 팀 Git 규칙(브랜치 이름, 커밋 메시지, �
 
 ## 브랜치
 - `main`: 배포 기준 / `develop`: 개발 통합 / `type/ROC-번호`: 개별 작업
-- infra 저장소: `develop` → `main` 병합이 dev 배포를 일으킨다(`Deploy dev`). 기능 브랜치 PR은 `develop`으로 보내고 `--base develop`을 지정한다. 자세한 내용은 `docs/deploy-dev.md`의 "브랜치와 배포"
 - `feat/ROC-123`처럼 쓴다. `develop/feat/ROC-123` 형식은 쓰지 않는다.
 - 브랜치 유형은 작업의 주된 목적으로 정한다. 같은 작업 안의 커밋 유형은 달라도 된다.
 - 자동화가 만든 브랜치를 가져와 쓴다. 다시 만들지 않는다.
